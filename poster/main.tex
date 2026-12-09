@@ -1,0 +1,191 @@
+% IF YOU ARE USING OVERLEAF, MAKE SURE TO SET THE COMPILER TO XeLatex (Menu in the top left > Settings > Compiler).
+
+% Gemini theme
+% See: https://rev.cs.uchicago.edu/k4rtik/gemini-uccs
+% A fork of https://github.com/anishathalye/gemini
+%
+% NeurIPS 2026 workshop poster size: 61 cm (W) x 85 cm (H), portrait.
+
+\documentclass[final]{beamer}
+
+% ====================
+% Packages
+% ====================
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[size=custom,width=61,height=85,scale=1.0]{beamerposter}
+\usetheme{gemini}
+\usecolortheme{stanford}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+
+% ====================
+% Lengths
+% ====================
+
+% If you have N columns, choose \sepwidth and \colwidth such that
+% (N+1)*\sepwidth + N*\colwidth = \paperwidth
+\newlength{\sepwidth}
+\newlength{\colwidth}
+\setlength{\sepwidth}{0.03\paperwidth}
+\setlength{\colwidth}{0.455\paperwidth}
+
+\newcommand{\separatorcolumn}{\begin{column}{\sepwidth}\end{column}}
+
+\setbeamerfont{headline title}{size*={46}{56},series=\bfseries}
+\setbeamertemplate{caption}{\raggedright\insertcaption\par}
+
+\title{How Do World Action Models Use Their Imagined Futures?\\[0.2ex]
+  Evidence from Mechanistic Interventions}
+
+\author{Nicole H. Ma \inst{1}$^{*}$ \and Harsh Singh \inst{1}$^{*}$ \and Sameer Dharur \inst{2}}
+
+\institute[shortinst]{\inst{1} Stanford University \samelineand \inst{2} NVIDIA \samelineand $^{*}$ Equal contribution}
+
+% ====================
+% Footer (optional)
+% ====================
+
+\footercontent{
+  \hfill NeurIPS 2026 \hfill}
+% (can be left out to remove footer)
+
+% ====================
+% Body
+% ====================
+
+\begin{document}
+
+% This adds the Logos on the top left and top right
+\addtobeamertemplate{headline}{}
+{
+    \begin{tikzpicture}[remember picture,overlay]
+      \node [anchor=north east, inner sep=0cm] at ([xshift=-1.8cm,yshift=-2.2cm]current page.north east)
+      {\includegraphics[height=5.0cm]{stanford_logos/Block_S_2_color.png}};
+    \end{tikzpicture}
+}
+
+\begin{frame}[t]
+\begin{columns}[t]
+\separatorcolumn
+
+\begin{column}{\colwidth}
+
+  \begin{block}{Motivation}
+
+    \hyphenpenalty=10000 % no mid-word line breaks in this paragraph block
+    World action models (WAMs) such as Cosmos Policy~[1] and Cosmos~3~[2] generate a predicted future together with each robot action. But that future could be a by-product that the action never uses.
+
+    Prior work tests this by removing or disrupting the future. Fast-WAM~[3] skips generating the future at test time and stays competitive, while RIFT~[4] disrupts predicted-future tokens inside the model and finds that behavior changes. But a disrupted future can push the action in any direction, so this does not show how a coherent future shapes behavior.
+
+    \textbf{We ask} how a coherent predicted future shapes the direction of behavior, and which internal pathway carries that change.
+
+  \end{block}
+
+  \begin{block}{Stage 1: Patching in the Donor's Predicted Future}
+
+    \begin{figure}
+      \centering
+      \includegraphics[width=\linewidth]{figures/stage1_methodology.png}
+    \end{figure}
+
+    \begin{itemize}
+      \item Recipient A and donor B are normal rollouts from the \textbf{same saved simulator state}.
+      \item We insert B's future representation $F_B$ into A at every denoising step and recompute A's action. All other inputs stay fixed.
+      \item The donor action is withheld. We score the result by its projection onto the recipient-to-donor direction (\textbf{0 = recipient, 1 = donor}).
+    \end{itemize}
+
+  \end{block}
+
+  \begin{block}{Coherent Future Content Steers Behavior}
+
+    \begin{figure}
+      \centering
+      \includegraphics[width=0.96\linewidth]{figures/paper_fig3_stage1_steering.pdf}
+      \caption{\textbf{(a)} How far the recomputed action or executed endpoint moves toward the donor after its predicted future is inserted (0 = recipient, 1 = donor). \textbf{(b)} The paired donor's advantage over natural, Gaussian, and shuffled control futures.}
+    \end{figure}
+    \vspace{-0.6cm}
+
+    \begin{itemize}
+      \item \textbf{Cosmos 3:} donor futures steer actions by \textbf{0.992} and executed endpoints by \textbf{1.003} (22/22 states); Gaussian futures: 0.041.
+      \item \textbf{Cosmos Policy:} a smaller first-query effect (action 0.499, endpoint 0.552), concentrated in the wrist-camera target.
+    \end{itemize}
+
+  \end{block}
+
+\end{column}
+
+\separatorcolumn
+
+\begin{column}{\colwidth}
+
+  \begin{block}{Stage 2: K/V Pathway Patching}
+
+    \begin{figure}
+      \centering
+      \includegraphics[width=\linewidth]{figures/stage2_methodology.png}
+    \end{figure}
+
+    \begin{itemize}
+      \item We keep donor B's predicted future inserted, but replace only its \textbf{keys and values} at predicted-future token positions with those recorded from A's own predicted future.
+      \item Replacement runs in all 36 layers and every model forward. Only the action-query rows are recomputed; everything else stays native.
+    \end{itemize}
+
+  \end{block}
+
+  \begin{block}{K/V Replacement Removes 83--88\% of the Steering}
+
+    \begin{figure}
+      \centering
+      \includegraphics[width=\linewidth]{figures/paper_fig9_kv_pathway.pdf}
+      \caption{Each line is one saved Cosmos~3 state: donor steering with the donor's future inserted (left) and after restoring the recipient's keys and values at predicted-future tokens (right). \textbf{(a)} Predicted actions, \textbf{(b)} executed actions, \textbf{(c)} executed endpoints; \textbf{(d)} the steering lost.}
+    \end{figure}
+    \vspace{-0.6cm}
+
+    \begin{itemize}
+      \item Donor steering falls from 0.992 to 0.115 for predicted actions (\textbf{88\%}), 0.983 to 0.169 for executed actions (\textbf{83\%}), and 1.003 to 0.152 for executed endpoints (\textbf{85\%}).
+      \item The loss is positive in all 22 states. The residual shows this interface carries most, but not all, of the effect.
+    \end{itemize}
+
+  \end{block}
+
+  \begin{block}{Conclusion}
+
+    \begin{itemize}
+      \item The predicted future is more than a by-product. Inserting a different coherent future redirects what the policy does, mostly through the keys and values at predicted-future tokens.
+      \item This is conditioning on the future rather than planning, since the policies we tested do not generate and score alternative futures before acting.
+    \end{itemize}
+
+  \end{block}
+
+
+\end{column}
+
+\separatorcolumn
+\end{columns}
+
+% References: only works cited on the poster.
+\vfill
+\begin{columns}[t]
+\separatorcolumn
+\begin{column}{\colwidth}
+  {\scriptsize\setlength{\parskip}{0.15ex}\raggedright
+  [1] M. J. Kim et al. Cosmos Policy: Fine-Tuning Video Models for Visuomotor Control and Planning. ICLR, 2026.\par
+  [2] NVIDIA. Cosmos 3: Omnimodal World Models for Physical AI. arXiv:2606.02800, 2026.\par}
+\end{column}
+\separatorcolumn
+\begin{column}{\colwidth}
+  {\scriptsize\setlength{\parskip}{0.15ex}\raggedright
+  [3] T. Yuan et al. Fast-WAM: Do World Action Models Need Test-time Future Imagination? NeurIPS, 2026.\par
+  [4] C. Zhang et al. Keep the Future, Drop the Rollout: RIFT for World Action Models. arXiv:2608.11521, 2026.\par}
+\end{column}
+\separatorcolumn
+\end{columns}
+\vspace{0.6cm}
+\end{frame}
+
+\end{document}
