@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -21,6 +23,7 @@ def main():
     parser.add_argument('--port', type=int, default=8013)
     parser.add_argument('--warp-package', type=Path)
     parser.add_argument('--kit-cache', type=Path)
+    parser.add_argument('--workers', type=int, choices=[1, 2], default=1)
     args = parser.parse_args()
     args.output_dir = args.output_dir.resolve()
     protocol = json.loads((args.output_dir / 'campaign_protocol.json').read_text())
@@ -32,10 +35,21 @@ def main():
         path = args.recorded_root / f"seed_{protocol['environment_seed']}" / task
         if not all((path / name).is_file() for name in ['run_0.hdf5', 'env_cfg.json']):
             raise FileNotFoundError(f'missing recorded input for {task}')
+        if (args.output_dir / task).exists():
+            raise FileExistsError(f'refusing to mix process blocks in existing state directory: {task}')
+    freeze_json(args.output_dir / 'execution_resources.json', {
+        'simulator_workers': args.workers, 'shared_simulator_gpu': args.workers > 1,
+        'ordering': 'fixed task queue; next task starts when a worker is available, independent of outcome',
+        'deadline_unix': deadline, 'created_at_unix': time.time(),
+    })
     results = []
-    for task_id, (task, branch_step) in enumerate(zip(tasks, branch_steps)):
-        if time.time() >= deadline - 180:
-            break
+    unhealthy = threading.Event()
+
+    def run_state(task_id, task, branch_step):
+        if time.time() >= deadline - 180 or unhealthy.is_set():
+            result = {'task': task, 'status': 'skipped', 'reason': 'deadline or previous runtime failure'}
+            freeze_json(args.output_dir / f'exit_{task_id}.json', result)
+            return result
         state = args.output_dir / task
         if state.exists():
             raise FileExistsError(f'refusing to mix process blocks in existing state directory: {state}')
@@ -83,14 +97,24 @@ def main():
                 return_code = process.wait(timeout=30)
         result = {'task': task, 'return_code': return_code, 'summary_written': (state / 'summary.json').exists(),
                   'finished_at_unix': time.time()}
+        if result['summary_written']:
+            report = json.loads((state / 'summary.json').read_text())
+            result['episode_errors'] = sum(row['status'] == 'error' for row in report['episodes'])
         freeze_json(args.output_dir / f'exit_{task_id}.json', result)
-        results.append(result)
         print(json.dumps(result), flush=True)
-        if return_code != 0 or not result['summary_written']:
+        if return_code != 0 or not result['summary_written'] or result.get('episode_errors'):
             # Stop systemic simulator/server failures; retain them for diagnosis.
-            break
+            unhealthy.set()
+        return result
+
+    with ThreadPoolExecutor(max_workers=args.workers) as workers:
+        futures = [workers.submit(run_state, index, task, step)
+                   for index, (task, step) in enumerate(zip(tasks, branch_steps))]
+        for future in as_completed(futures):
+            results.append(future.result())
+    results.sort(key=lambda row: tasks.index(row['task']))
     freeze_json(args.output_dir / 'campaign_finished.json', {'results': results, 'at_unix': time.time(),
-                'states_planned': len(tasks), 'states_attempted': len(results)})
+                'states_planned': len(tasks), 'states_attempted': sum(row.get('status') != 'skipped' for row in results)})
 
 
 if __name__ == '__main__':

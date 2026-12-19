@@ -60,9 +60,11 @@ def choose_video_candidates(scores, actions, *, seed):
 
 def serializable(value):
     if isinstance(value, np.ndarray):
-        return value.tolist()
+        return serializable(value.tolist())
     if isinstance(value, np.generic):
-        return value.item()
+        return serializable(value.item())
+    if isinstance(value, float) and not np.isfinite(value):
+        return None
     if isinstance(value, dict):
         return {key: serializable(item) for key, item in value.items() if key != "video"}
     if isinstance(value, (tuple, list)):
@@ -160,9 +162,12 @@ def run_prospective_capability(*, args, get_env, restore, pack, client, branch_s
         if any(float(response[key]) != 0 for key in ["research_maximum_action_input_error", "research_maximum_action_output_error"]):
             raise RuntimeError("future clamp altered action coordinates directly")
         first_chunks[name] = np.asarray(response["action"], dtype=np.float32)
+        if not np.isfinite(first_chunks[name]).all():
+            raise ValueError("nonfinite intervened action")
         intervention_metadata[name] = serializable(response)
     # Self clamping is a control, not assumed to be a mathematical no-op.
     intervention_metadata["self_clamp_action_max_error"] = float(np.max(np.abs(first_chunks["native"] - first_chunks["self_clamp"])))
+    intervention_metadata["undefined_diagnostics"] = "Undefined projections, including a self-donor zero denominator, are recorded as null; actions must be finite."
     save_npz(root / "first_chunks.npz", **first_chunks)
     freeze_json(root / "intervention_metadata.json", intervention_metadata)
     jobs = [(name, int(seed)) for name in first_chunks for seed in args.continuation_seeds]
@@ -197,7 +202,7 @@ def run_prospective_capability(*, args, get_env, restore, pack, client, branch_s
                 save_npz(query / "predictions.npz", action=action,
                          current_image=np.asarray(initial_request["observation/image"] if queries == 0 else pack(observation)["observation/image"]))
                 chunk = client._postprocess_chunk(action)
-                frames, executed = [], []
+                frames, frame_steps, executed = [], [], []
                 execution_started = time.time()
                 for step_action in chunk:
                     tensor = torch.from_numpy(step_action).unsqueeze(0).to(device=env.device, dtype=torch.float32)
@@ -209,12 +214,14 @@ def run_prospective_capability(*, args, get_env, restore, pack, client, branch_s
                     if not (terminated or truncated) and (steps % 4 == 0):
                         frames.append(np.asarray(Image.fromarray(np.asarray(pack(observation)["observation/image"]))
                                                  .resize((320, 270))))
+                        frame_steps.append(steps)
                     success = terminated and not truncated
                     capped = steps >= (32 if args.capability_smoke else args.selection_max_steps)
                     done = terminated or truncated or capped
                     if done:
                         break
-                save_npz(query / "execution.npz", actions=np.asarray(executed), frames=np.asarray(frames, dtype=np.uint8))
+                save_npz(query / "execution.npz", actions=np.asarray(executed), frames=np.asarray(frames, dtype=np.uint8),
+                         frame_steps=np.asarray(frame_steps, dtype=np.int64))
                 freeze_json(query / "execution.json", {"started_at_unix": execution_started, "steps": len(executed),
                                                        "total_steps": steps, "success": success, "truncated": truncated,
                                                        "capped": capped, "terminal_reset_frame_omitted": True})

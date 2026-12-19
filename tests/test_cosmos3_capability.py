@@ -60,6 +60,7 @@ def test_smoke_freezes_visual_choices_before_any_candidate_execution(tmp_path, m
             action = np.full((32, 8), seed / 1000, dtype=np.float32)
             response = {"research_id": payload["research_id"], "research_state_hash": "same-state",
                         "research_future_hash": str(seed), "action": action,
+                        "research_action_donor_projection": float('nan'),
                         "research_maximum_action_input_error": 0, "research_maximum_action_output_error": 0}
             if payload.get("research_return_video"):
                 response["video"] = np.zeros((33, 540, 640, 3), dtype=np.uint8)
@@ -82,5 +83,8 @@ def test_smoke_freezes_visual_choices_before_any_candidate_execution(tmp_path, m
     summaries = [json.loads(p.read_text()) for p in tmp_path.glob("task*/summary.json")]
     assert selection["choices"]["progress"] == 1
     assert len(summaries) == 2 and all(r["status"] == "smoke" and r["success"] for r in summaries)
+    assert json.loads((tmp_path / 'intervention_metadata.json').read_text())['self_clamp']['research_action_donor_projection'] is None
     for execution in tmp_path.glob("task*/query_*/execution.json"):
         assert json.loads(execution.read_text())["started_at_unix"] > selection["frozen_at_unix"]
+        with np.load(execution.with_suffix('.npz'), allow_pickle=False) as payload:
+            assert payload['frame_steps'].tolist() == [4]
