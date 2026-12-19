@@ -9,6 +9,23 @@ from pathlib import Path, PurePosixPath
 from imagined_future.artifact_publication import eligible_file
 
 
+def validate_repository_prefix(prefix: str) -> str:
+    if not prefix:
+        return ''
+    path = PurePosixPath(prefix)
+    if path.is_absolute() or any(p in ('.', '..', '') for p in prefix.split('/')) or '\\' in prefix:
+        raise ValueError('repository prefix must be a normalized relative directory')
+    return str(path)
+
+
+def scoped_remote_files(remote_files: dict, prefix: str) -> dict:
+    prefix = validate_repository_prefix(prefix)
+    if not prefix:
+        return remote_files
+    start = prefix + '/'
+    return {name[len(start):]: value for name, value in remote_files.items() if name.startswith(start)}
+
+
 def verify_staged_snapshot(staging_root: Path, remote_files: dict) -> dict:
     staging_root = staging_root.resolve()
     errors, checks, expected = [], [], set()

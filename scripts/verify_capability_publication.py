@@ -9,16 +9,18 @@ from pathlib import Path
 import re
 import time
 
-from imagined_future.artifact_verification import verify_staged_snapshot
+from imagined_future.artifact_verification import scoped_remote_files, validate_repository_prefix, verify_staged_snapshot
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--staging-root', type=Path, required=True)
     parser.add_argument('--repo-id', required=True)
+    parser.add_argument('--path-in-repo', default='')
     parser.add_argument('--revision', required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    prefix = validate_repository_prefix(args.path_in_repo)
     if not re.fullmatch(r'[0-9a-f]{40}', args.revision):
         parser.error('revision must be an immutable full commit ID')
     args.staging_root = args.staging_root.resolve()
@@ -35,8 +37,8 @@ def main():
         remote = {row.rfilename: {'size': row.size, 'blob_id': row.blob_id,
                                   'lfs_sha256': row.lfs.sha256 if row.lfs is not None else None}
                   for row in info.siblings}
-        report = verify_staged_snapshot(args.staging_root, remote)
-    report.update(repo_id=args.repo_id, commit=args.revision, anonymous=True, verified_at_unix=time.time(),
+        report = verify_staged_snapshot(args.staging_root, scoped_remote_files(remote, prefix))
+    report.update(repo_id=args.repo_id, path_in_repo=prefix, commit=args.revision, anonymous=True, verified_at_unix=time.time(),
                   verifier_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                   verification_module_sha256=hashlib.sha256(
                       (Path(__file__).resolve().parents[1] / 'src/imagined_future/artifact_verification.py').read_bytes()).hexdigest())
