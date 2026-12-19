@@ -160,15 +160,8 @@ def main():
                                 "current_primary": np.asarray(observation["primary_image"]),
                                 "current_wrist": np.asarray(observation["wrist_image"]),
                             }
-                            result = candidates[selected]
-                            if active_arm.transfer != "none":
-                                donor = candidates[0] if active_arm.transfer == "self" else candidates[selected]
-                                result = policy.transplant(observation, task.language, candidates[0], donor,
-                                                           seed=base_seed, modality=active_arm.transfer,
-                                                           strength=active_arm.strength, active_calls=active_arm.active_calls)
-                            if active_arm.attention_scope != "none":
-                                result = policy.gate_attention(observation, task.language, candidates[0], seed=base_seed,
-                                                               scope=active_arm.attention_scope, gate=active_arm.attention_gate)
+                            result = policy.apply_intervention(observation, task.language, candidates, selected,
+                                                               seed=base_seed, arm=active_arm)
                             normalized_actions = np.asarray(result["actions"])
                             if not np.isfinite(normalized_actions).all():
                                 raise ValueError("model produced nonfinite actions")

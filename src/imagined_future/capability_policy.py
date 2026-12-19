@@ -94,7 +94,8 @@ class CapabilityPolicy:
             results.append(result)
         return results
 
-    def gate_attention(self, observation, instruction, reference, *, seed, scope, gate, layer=27):
+    def gate_attention(self, observation, instruction, reference, *, seed, scope, gate, layer=27,
+                       generation=None, identity_actions=None):
         from imagined_future.attention_ablation import restrict_future_to_action_attention
         groups = LatentFrameGroups.from_batch(reference["data_batch"])
         frames = groups.future
@@ -110,15 +111,39 @@ class CapabilityPolicy:
             [self.model.net.blocks[layer]], action_frames=groups.action, future_frames=frames,
             exclude_future_keys=scope != "identity", gate=gate, block_ids=[layer],
         ) as audit:
-            result = self.predict(observation, instruction, seed)
+            result = self.predict(observation, instruction, seed) if generation is None else generation()
         error = float(np.abs(np.asarray(result["actions"]) - np.asarray(reference["actions"])).max())
-        if scope == "identity" and error != 0:
-            raise RuntimeError(f"all-key attention identity changed actions: {error}")
+        expected = reference["actions"] if identity_actions is None else identity_actions
+        identity_error = float(np.abs(np.asarray(result["actions"]) - np.asarray(expected)).max()) if scope == "identity" else None
+        if scope == "identity" and identity_error != 0:
+            raise RuntimeError(f"all-key attention identity changed actions: {identity_error}")
         result["capability_attention"] = {
             "layer": layer, "scope": scope, "gate": gate, "frames": list(frames),
             "calls_by_block": audit.calls_by_block, "action_maximum_absolute_change": error,
+            "identity_action_maximum_error": identity_error,
         }
         return result
+
+    def apply_intervention(self, observation, instruction, candidates, selected, *, seed, arm):
+        """Compose content and pathway interventions in the same model evaluation."""
+        recipient = candidates[0]
+        if arm.transfer == "none":
+            if arm.attention_scope == "none":
+                return candidates[selected]
+            return self.gate_attention(observation, instruction, recipient, seed=seed,
+                                       scope=arm.attention_scope, gate=arm.attention_gate)
+        donor = recipient if arm.transfer == "self" else candidates[selected]
+
+        def generate():
+            return self.transplant(observation, instruction, recipient, donor, seed=seed,
+                                   modality=arm.transfer, strength=arm.strength, active_calls=arm.active_calls)
+
+        if arm.attention_scope == "none":
+            return generate()
+        identity_actions = np.asarray(generate()["actions"]).copy() if arm.attention_scope == "identity" else None
+        return self.gate_attention(observation, instruction, recipient, seed=seed,
+                                   scope=arm.attention_scope, gate=arm.attention_gate,
+                                   generation=generate, identity_actions=identity_actions)
 
     def transplant(self, observation, instruction, recipient, donor, *, seed, modality,
                    strength=1.0, active_calls=None):

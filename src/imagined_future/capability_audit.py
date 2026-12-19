@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 
-def audit_run(root: Path) -> dict:
+def audit_run(root: Path, *, include_pixels: bool = True) -> dict:
     errors, warnings, diagnostics = [], [], []
     initial_states, first_actions, candidate_prefixes = {}, {}, {}
     statuses = Counter()
@@ -50,6 +50,10 @@ def audit_run(root: Path) -> dict:
             if selection["selected_at_unix"] > execution["started_at_unix"]:
                 error(selection_path, "selection timestamp follows execution start")
             arm = selection["active_arm"]
+            if arm["transfer"] != "none" and not execution.get("clamp"):
+                error(execution_path, "requested content intervention has no clamp audit")
+            if arm.get("attention_scope", "none") != "none" and not execution.get("attention"):
+                error(execution_path, "requested pathway intervention has no attention audit")
             chosen = selection["selected"]
             scores = np.asarray(selection["scores"], dtype=float)
             if not 0 <= chosen < len(scores) or not np.isfinite(scores).all():
@@ -74,8 +78,10 @@ def audit_run(root: Path) -> dict:
                     if not np.array_equal(executed_actions, candidate_actions[chosen]):
                         error(prediction_path, "direct selection executed a different candidate's action")
                 if arm.get("attention_scope") == "identity":
-                    if not np.array_equal(executed_actions, candidate_actions[0]):
+                    if arm["transfer"] == "none" and not np.array_equal(executed_actions, candidate_actions[0]):
                         error(prediction_path, "attention identity changed native actions")
+                    if arm["transfer"] != "none" and (execution.get("attention") or {}).get("identity_action_maximum_error") != 0:
+                        error(prediction_path, "attention identity changed transplanted actions")
                 if selection["query"] == 0:
                     reference = first_actions.setdefault(sampling_key, candidate_actions[0].copy())
                     if not np.array_equal(reference, candidate_actions[0]):
@@ -118,7 +124,7 @@ def audit_run(root: Path) -> dict:
                 }
                 # This is a descriptive pixel discrepancy, not a task-progress score.
                 executed_path = query_dir / "execution.npz"
-                if executed_path.exists() and execution["executed_steps"] == len(executed_actions):
+                if include_pixels and executed_path.exists() and execution["executed_steps"] == len(executed_actions):
                     with np.load(executed_path, allow_pickle=False) as executed:
                         for view in ("primary", "wrist"):
                             future = prediction[f"predicted_{view}"][chosen].astype(float)
@@ -131,6 +137,7 @@ def audit_run(root: Path) -> dict:
     return {
         "scope": "artifact integrity and descriptive diagnostics; projections are not donor-specific causal effects",
         "pixel_metric_scope": "selected predicted frame versus actual endpoint; transfer arms execute recomputed actions, not the donor action",
+        "pixel_diagnostics_included": include_pixels,
         "episode_statuses": dict(statuses), "verified_selection_hashes": verified_selections,
         "physical_states": len(initial_states), "matched_initial_sampling_units": len(first_actions),
         "passed": not errors, "errors": errors, "warnings": warnings, "queries": diagnostics,

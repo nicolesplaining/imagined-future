@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from imagined_future.capability import (
-    CapabilityArm, derived_seed, freeze_json, paired_success_difference, select_candidate,
+    CapabilityArm, derived_seed, freeze_json, paired_success_difference, paired_success_interaction, select_candidate,
 )
 
 
@@ -64,3 +64,16 @@ def test_invalid_interventions_rejected():
         CapabilityArm("bad", strength=1.1)
     with pytest.raises(ValueError):
         CapabilityArm("bad", active_calls=())
+
+
+def test_interaction_requires_complete_seed_quartets_before_state_averaging():
+    rows = []
+    for state, seed, successes in [(0, 1, [1, 0, 0, 0]), (0, 2, [0, 0, 0, 0]), (1, 1, [0, 0, 1, 0])]:
+        for arm, success in zip(["selected", "random", "blocked_selected", "blocked_random"], successes):
+            rows.append(dict(task_id=0, initial_state_index=state, seed=seed, arm=arm,
+                             status="complete", success=bool(success)))
+    rows.append(dict(task_id=0, initial_state_index=2, seed=1, arm="selected", status="complete", success=True))
+    result = paired_success_interaction(rows, selected="selected", random="random",
+                                        blocked_selected="blocked_selected", blocked_random="blocked_random")
+    assert result["paired_states"] == 2 and result["paired_episodes"] == 3
+    assert result["mean"] == -.25

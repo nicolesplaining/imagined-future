@@ -53,6 +53,12 @@ ARMS = {
         CapabilityArm("action_random4", noise_scope="action", scorer="random"),
         CapabilityArm("value4_all", transfer="all"),
         CapabilityArm("value4_wrist", transfer="wrist"),
+        CapabilityArm("random4_wrist", transfer="wrist", scorer="random"),
+        CapabilityArm("value4_wrist_future_block", transfer="wrist", attention_scope="future", attention_gate=1.0),
+        CapabilityArm("random4_wrist_future_block", transfer="wrist", scorer="random", attention_scope="future", attention_gate=1.0),
+        CapabilityArm("value4_wrist_current_block", transfer="wrist", attention_scope="current", attention_gate=1.0),
+        CapabilityArm("random4_wrist_current_block", transfer="wrist", scorer="random", attention_scope="current", attention_gate=1.0),
+        CapabilityArm("value4_wrist_identity", transfer="wrist", attention_scope="identity"),
         CapabilityArm("value4_primary", transfer="primary"),
         CapabilityArm("value4_wrist_half", transfer="wrist", strength=0.5),
         CapabilityArm("value4_wrist_early", transfer="wrist", active_calls=(0,)),
@@ -63,6 +69,7 @@ ARMS = {
         CapabilityArm("future_gate_half", candidates=1, attention_scope="future", attention_gate=0.5),
         CapabilityArm("future_gate_full", candidates=1, attention_scope="future", attention_gate=1.0),
         CapabilityArm("current_gate_half", candidates=1, attention_scope="current", attention_gate=0.5),
+        CapabilityArm("current_gate_full", candidates=1, attention_scope="current", attention_gate=1.0),
         CapabilityArm("random_gate_half", candidates=1, attention_scope="random", attention_gate=0.5),
         CapabilityArm("attention_identity", candidates=1, attention_scope="identity"),
     )
@@ -131,3 +138,33 @@ def paired_success_difference(
         estimates = rng.choice(values, size=(bootstrap_replicates, len(values))).mean(axis=1)
         result["bootstrap_95ci"] = np.quantile(estimates, [0.025, 0.975]).tolist()
     return result
+
+
+def paired_success_interaction(rows, *, selected, random, blocked_selected, blocked_random,
+                               bootstrap_replicates=10000, seed=1901):
+    """Difference in selection gains, requiring all four arms for each seed."""
+    weights = {selected: 1, random: -1, blocked_selected: -1, blocked_random: 1}
+    if len(weights) != 4:
+        raise ValueError("interaction requires four distinct arms")
+    table = {}
+    for row in rows:
+        if row.get("status") != "complete" or row["arm"] not in weights:
+            continue
+        key = (int(row["task_id"]), int(row["initial_state_index"]), int(row["seed"]))
+        if row["arm"] in table.setdefault(key, {}):
+            raise ValueError("duplicate completed interaction episode")
+        table[key][row["arm"]] = float(row["success"])
+    states = {}
+    for key, values in table.items():
+        if set(values) == set(weights):
+            states.setdefault(key[:2], []).append(sum(weights[arm] * value for arm, value in values.items()))
+    means = np.array([np.mean(values) for values in states.values()])
+    interval = None
+    if len(means) > 1:
+        draws = np.random.default_rng(seed).choice(means, size=(bootstrap_replicates, len(means))).mean(1)
+        interval = np.quantile(draws, [.025, .975]).tolist()
+    return {"scope": "controlled interaction; positive means blocking reduces the selected-versus-random gain",
+            "arms_and_weights": weights, "paired_states": len(states),
+            "paired_episodes": sum(map(len, states.values())),
+            "mean": float(means.mean()) if len(means) else None, "bootstrap_95ci": interval,
+            "state_effects": {f"task{t}_init{s}": float(np.mean(v)) for (t, s), v in states.items()}}
