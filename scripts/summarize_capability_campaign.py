@@ -166,6 +166,7 @@ def summarize(root):
             'Pilot family selection and post-hoc discovery costs require separate fresh validation; incomplete observations are never silently counted as task failures.',
         ],
         'studies': stages,
+        'artifact_finalization': reader.read(Path('verification/artifact_finalization.json'), optional=True),
         'reproducibility': {
             'scope': 'Frozen research-source recovery, dependency revisions, exact archived exceptions, and runtime package inventories.',
             'artifact_paths': list(provenance),

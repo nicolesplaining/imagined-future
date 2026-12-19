@@ -30,11 +30,16 @@ def eligible_file(path, relative):
     return path.is_file() and path.suffix in ALLOWED_SUFFIXES and not any(p.startswith(".") for p in relative.parts)
 
 
-def checked_json(path, forbidden_values):
+def checked_bytes(path, forbidden_values):
     content = path.read_bytes()
     for forbidden in forbidden_values:
         if forbidden and forbidden in content:
             raise ValueError(f"credential content detected in artifact: {path.name}")
+    return content
+
+
+def checked_json(path, forbidden_values):
+    content = checked_bytes(path, forbidden_values)
     return content, json.loads(content)
 
 
@@ -62,20 +67,29 @@ def build_public_snapshot(source_root: Path, staging_root: Path, *, forbidden_va
     except json.JSONDecodeError:
         cache = {"episodes": {}}
     episodes, completed_roots, deferred, shared_states = [], set(), [], {}
-    for path in sorted(source_root.rglob("summary.json")):
+    records = [*sorted(source_root.rglob("summary.json")), *sorted(source_root.rglob("interruption.json"))]
+    for path in records:
         relative = path.relative_to(source_root)
         if not eligible_file(path, relative):
             continue
+        if path.name == 'interruption.json' and path.parent in completed_roots:
+            continue  # A valid original terminal summary takes precedence.
         try:
             content, summary = checked_json(path, forbidden_values)
-        except json.JSONDecodeError:
-            deferred.append(str(relative))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            if path.name != 'summary.json' or not (path.parent / 'interruption.json').exists():
+                deferred.append(str(relative))
             continue
         required = {"arm", "task_id", "initial_state_index", "seed", "status"}
-        if not required <= set(summary):
+        if not isinstance(summary, dict) or not required <= set(summary):
             continue
-        if summary["status"] not in {"complete", "smoke", "error"}:
+        if summary["status"] not in {"complete", "smoke", "error", "interrupted"}:
             continue
+        if summary['status'] == 'interrupted' and not (
+            path.name == 'interruption.json' and summary.get('termination_verified') is True
+            and summary.get('record_origin') == 'artifact_finalizer' and summary.get('success') is None
+        ):
+            raise ValueError('interrupted artifacts require verified termination and an unknown outcome')
         folder = path.parent
         completed_roots.add(folder)
         episode_relative = folder.relative_to(source_root)
@@ -91,14 +105,20 @@ def build_public_snapshot(source_root: Path, staging_root: Path, *, forbidden_va
         files = []
         json_contents = {}
         invalid_json = False
+        preserved_invalid_json = []
         for item in sorted(folder.rglob("*")):
             rel = item.relative_to(folder)
             if not eligible_file(item, rel):
                 continue
             if item.suffix == ".json":
                 try:
-                    json_contents[item], _ = checked_json(item, forbidden_values)
-                except json.JSONDecodeError:
+                    json_contents[item] = checked_bytes(item, forbidden_values)
+                    json.loads(json_contents[item])
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    if summary['status'] == 'interrupted':
+                        preserved_invalid_json.append(str(rel))
+                        files.append(item)
+                        continue  # Retain truncated bytes, after the credential check.
                     deferred.append(str(item.relative_to(source_root)))
                     invalid_json = True
                     break
@@ -148,6 +168,7 @@ def build_public_snapshot(source_root: Path, staging_root: Path, *, forbidden_va
                          "success": summary.get("success"), "files": len(files),
                          "shared_state": shared_state,
                          "completed_queries": summary.get("queries"),
+                         "preserved_invalid_json": preserved_invalid_json,
                          "recorded_execution_queries": len(list(folder.glob("query_*/execution.npz")))})
     for path in sorted(source_root.rglob("*")):
         relative = path.relative_to(source_root)
@@ -167,12 +188,12 @@ def build_public_snapshot(source_root: Path, staging_root: Path, *, forbidden_va
         else:
             copy_if_changed(path, staging_root / relative)
     manifest = {
-        "scope": "Ongoing imagined-future capability experiments. Complete, failed, and smoke episodes are distinguished.",
+        "scope": "Imagined-future capability experiments. Complete, failed, smoke, and explicitly interrupted episodes are distinguished; interrupted outcomes remain unknown.",
         "storage": "Public Hugging Face dataset is the durable artifact store; local directories are scratch or caches.",
         "source_repository": "https://github.com/nicolesplaining/imagined-future",
-        "format": "One uncompressed tar shard per finished episode, plus browseable summaries, protocols, analyses, and media.",
+        "format": "One uncompressed tar shard per terminal or explicitly finalized interrupted episode, plus browseable records, protocols, analyses, and media.",
         "archive_layout": "Each shard contains an episode's saved query payloads, selections, execution records and summary. Cosmos 3 candidate futures and intervention metadata are shared across episodes and linked through shared_state_artifacts.",
-        "in_progress_rule": "An episode is published only after its terminal summary is written; unfinished episodes are deferred.",
+        "in_progress_rule": "Live episodes are deferred. After verified writers stop and a fresh sync, unfinished payloads can be archived with an explicit interruption record; no success/failure outcome is imputed.",
         "episodes": episodes, "shared_state_artifacts": shared_states, "deferred_incomplete_json": deferred,
     }
     data = (json.dumps(manifest, indent=2, allow_nan=False) + "\n").encode()
