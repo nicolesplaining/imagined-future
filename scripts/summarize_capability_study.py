@@ -39,7 +39,7 @@ def main():
             "mean_elapsed_seconds": float(np.mean([x["elapsed_seconds"] for x in completed])) if completed else None,
         }
     contrasts, efficiency = [], []
-    for control in ["native", "random4", "value4", "value5", "vision4", "action_search4", "future_random4", "current_gate_half", "random_gate_half", "self_clamp"]:
+    for control in ["native", "random2", "value2", "random4", "value4", "value5", "vision4", "action_search4", "future_random4", "current_gate_half", "random_gate_half", "self_clamp"]:
         if control not in arms:
             continue
         for treatment in arms:

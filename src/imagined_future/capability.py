@@ -44,6 +44,11 @@ class CapabilityArm:
 ARMS = {
     arm.name: arm for arm in (
         CapabilityArm("native", candidates=1, scorer="random"),
+        CapabilityArm("random2", candidates=2, scorer="random"),
+        CapabilityArm("value2", candidates=2),
+        CapabilityArm("self_refine2", candidates=1, scorer="random", transfer="self"),
+        CapabilityArm("self_wrist2", candidates=1, scorer="random", transfer="wrist"),
+        CapabilityArm("self_primary2", candidates=1, scorer="random", transfer="primary"),
         CapabilityArm("random4", scorer="random"),
         CapabilityArm("value4"),
         CapabilityArm("value5", candidates=5),

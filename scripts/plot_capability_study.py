@@ -73,6 +73,13 @@ def main():
                 'Future interface blocked': ['native', 'value4_wrist', 'random4_wrist', 'value4_wrist_future_block', 'random4_wrist_future_block'],
                 'Current-state disruption control': ['native', 'value4_wrist', 'random4_wrist', 'value4_wrist_current_block', 'random4_wrist_current_block'],
             }
+        if 'self_refine2' in arms:
+            groups = {
+                'Two-generation direct-action controls': ['native', 'random2', 'value2'],
+                'Full future self-refinement': ['native', 'random2', 'value2', 'self_refine2'],
+                'Wrist future self-refinement': ['native', 'random2', 'value2', 'self_wrist2'],
+                'Primary future self-refinement': ['native', 'random2', 'value2', 'self_primary2'],
+            }
         figure, axes = plt.subplots(2, 2, figsize=(12, 9), sharex=True, sharey=True)
         for axis, (title, candidates) in zip(axes.flat, groups.items(), strict=True):
             for name in candidates:

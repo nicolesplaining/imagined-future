@@ -92,3 +92,71 @@ def test_composed_identity_uses_unblocked_transplant_as_its_reference():
     policy.transplant, policy.gate_attention = transplant, attention
     policy.apply_intervention({}, "task", candidates, 1, seed=1, arm=ARMS["value4_wrist_identity"])
     assert calls == ["transplant", "transplant"]
+
+
+@pytest.mark.parametrize('name,frames', [
+    ('native', ()), ('random2', ()), ('value2', ()),
+    ('self_refine2', (3, 4, 5)), ('self_wrist2', (4,)), ('self_primary2', (5,)),
+])
+def test_self_refinement_budget_noise_pairing_and_exact_source_frames(monkeypatch, name, frames):
+    """Exercise the real initial-noise and denoiser hooks with a coupled toy model."""
+    from types import SimpleNamespace
+    from imagined_future.capability import select_candidate
+
+    batch = dict(current_proprio_latent_idx=0, current_image_latent_idx=1,
+                 action_latent_idx=2, future_proprio_latent_idx=3,
+                 future_wrist_image_latent_idx=4, future_image_latent_idx=5,
+                 value_latent_idx=6)
+    history = []
+
+    def noise(model, data, *, seed, **kwargs):
+        return torch.randn(1, 1, 7, 1, 1, generator=torch.Generator().manual_seed(seed)) * 4
+
+    monkeypatch.setattr('imagined_future.model_patch.cosmos_initial_noise', noise)
+
+    def factory(*args, **kwargs):
+        def denoise(value, sigma):
+            output = value * .1 + 1
+            output[:, :, 2] += value[:, :, 3:6].sum(dim=2) * .2
+            return output
+        return denoise
+
+    def generate(data, *, seed, x_sigma_max=None):
+        initial = noise(model, data, seed=seed) if x_sigma_max is None else x_sigma_max
+        denoise = model.get_x0_fn_from_batch(data)
+        result = denoise(denoise(initial, torch.tensor([4.])), torch.tensor([1.]))
+        history.append(dict(seed=seed, initial=initial.clone(), result=result.clone()))
+        return result
+
+    model = SimpleNamespace(sde=SimpleNamespace(sigma_max=4.),
+                            get_x0_fn_from_batch=factory, generate_samples_from_batch=generate)
+    policy = CapabilityPolicy.__new__(CapabilityPolicy)
+    policy.model, policy.dataset_stats = model, {}
+    policy.cfg, policy.inference_calls = SimpleNamespace(num_denoising_steps_action=2), 0
+
+    def action(**kwargs):
+        latent = model.generate_samples_from_batch(batch, seed=kwargs['seed'])
+        return {'generated_latent': latent, 'data_batch': batch,
+                'actions': latent[:, :, 2].numpy(), 'value_prediction': latent[:, :, 6].item()}
+
+    policy.get_action = action
+    arm = ARMS[name]
+    candidates = policy.candidates({}, 'task', base_seed=71, count=arm.candidates, noise_scope=arm.noise_scope)
+    chosen = select_candidate([c['value_prediction'] for c in candidates], random_seed=19,
+                              random=arm.scorer == 'random')
+    result = policy.apply_intervention({}, 'task', candidates, chosen, seed=71, arm=arm)
+    assert policy.inference_calls == (1 if name == 'native' else 2)
+    if frames:
+        assert chosen == 0 and len(candidates) == 1
+        assert [call['seed'] for call in history] == [71, 71]
+        untouched = sorted(set(range(7)) - set(frames))
+        torch.testing.assert_close(history[1]['initial'][:, :, untouched], history[0]['initial'][:, :, untouched])
+        torch.testing.assert_close(history[1]['initial'][:, :, frames],
+                                   history[0]['initial'][:, :, frames] + history[0]['result'][:, :, frames])
+        torch.testing.assert_close(result['generated_latent'][:, :, frames], candidates[0]['generated_latent'][:, :, frames])
+        assert result['capability_clamp']['frames'] == list(frames)
+        assert result['capability_clamp']['applied_calls'] == [0, 1]
+        assert not np.array_equal(result['actions'], candidates[0]['actions'])
+    else:
+        assert result is candidates[chosen]
+    assert model.generate_samples_from_batch is generate and model.get_x0_fn_from_batch is factory

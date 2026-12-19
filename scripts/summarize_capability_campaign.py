@@ -110,10 +110,14 @@ def summarize(root):
         ('policy_validation', 'campaign_v1/validation', comparisons),
         ('pathway_discovery', 'mediation_v2/rollouts', []),
         ('pathway_replication', 'pathway_replication_v1/rollouts', []),
+        ('self_refinement', 'self_refinement_v1/rollouts', []),
     ]:
         if name == 'pathway_replication':
             replication = reader.read(Path('pathway_replication_v1/replication_protocol.json'), optional=True)
             stage_comparisons = replication['primary_cost_comparisons'] if replication else []
+        if name == 'self_refinement':
+            refinement = reader.read(Path('self_refinement_v1/refinement_protocol.json'), optional=True)
+            stage_comparisons = (refinement['primary_success_comparisons'] + refinement['secondary_modality_comparisons']) if refinement else []
         stages[name] = policy_stage(reader, Path(relative), stage_comparisons)
     for name, relative, terminal in [
         ('pathway_discovery', 'mediation_v2', 'mediation_results.json'),
@@ -123,6 +127,8 @@ def summarize(root):
         stages[name]['pathway_analysis'] = reader.read(Path(relative) / 'secondary_analysis.json', optional=True)
     stages['policy_validation']['controller_result'] = reader.read(Path('campaign_v1/campaign_finished.json'), optional=True)
     stages['policy_validation']['frozen_family_selection'] = validation
+    stages['self_refinement']['controller_result'] = reader.read(Path('self_refinement_v1/refinement_results.json'), optional=True)
+    stages['self_refinement']['followup_protocol'] = reader.read(Path('self_refinement_v1/refinement_protocol.json'), optional=True)
     c3 = reader.read(Path('cosmos3_capability_v2/analysis.json'), optional=True)
     if c3:
         protocol = reader.read(Path('cosmos3_capability_v2/campaign_protocol.json'))
