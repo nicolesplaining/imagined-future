@@ -52,17 +52,20 @@ class VisionFutureRanker:
         self.model, self.max_requests, self.requests = model, max_requests, 0
 
     def rank(self, current, futures, instruction, *, seed, output_dir: Path):
+        order = np.random.default_rng(seed).permutation(len(futures))
+        montage = ranking_montage(current, futures, order)
+        return self.rank_montage(montage, order, PROMPT + instruction, output_dir=output_dir)
+
+    def rank_montage(self, montage, order, prompt, *, output_dir: Path):
+        """Score a frozen contact sheet; the API receives images and instruction only."""
         if self.requests >= self.max_requests:
             raise RuntimeError("vision ranker request limit reached")
         key_path = os.environ.get("OPENAI_API_KEY_FILE")
         key = Path(key_path).read_text().strip() if key_path else os.environ["OPENAI_API_KEY"]
-        order = np.random.default_rng(seed).permutation(len(futures))
-        montage = ranking_montage(current, futures, order)
         output_dir.mkdir(parents=True, exist_ok=True)
         montage.save(output_dir / "ranker_input.png")
         buffer = io.BytesIO()
         montage.save(buffer, format="PNG")
-        prompt = PROMPT + instruction
         request_body = {
             "model": self.model, "temperature": 0, "max_tokens": 350,
             "response_format": {"type": "json_object"},
@@ -90,9 +93,9 @@ class VisionFutureRanker:
                 time.sleep(2 ** attempt)
         (output_dir / "ranker_response.json").write_text(json.dumps(payload, indent=2))
         entries = json.loads(payload["choices"][0]["message"]["content"])["candidates"]
-        if len(entries) != len(futures) or sorted(e["id"] for e in entries) != list(range(len(futures))):
+        if len(entries) != len(order) or sorted(e["id"] for e in entries) != list(range(len(order))):
             raise ValueError("ranker must return each candidate exactly once")
-        progress, feasibility = np.zeros(len(futures)), np.zeros(len(futures))
+        progress, feasibility = np.zeros(len(order)), np.zeros(len(order))
         for entry in entries:
             original = int(order[entry["id"]])
             for name, target in (("progress", progress), ("feasibility", feasibility)):

@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Run a frozen Cosmos 3 capability protocol with an isolated RoboLab container."""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import time
+from pathlib import Path
+
+from imagined_future.capability import freeze_json
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output-dir', type=Path, required=True)
+    parser.add_argument('--code-root', type=Path, required=True)
+    parser.add_argument('--recorded-root', type=Path, required=True)
+    parser.add_argument('--api-key-file', type=Path, required=True)
+    parser.add_argument('--image', default='robolab:overnight-2026-09-03')
+    parser.add_argument('--port', type=int, default=8013)
+    args = parser.parse_args()
+    args.output_dir = args.output_dir.resolve()
+    protocol = json.loads((args.output_dir / 'campaign_protocol.json').read_text())
+    deadline = float(protocol['deadline_unix'])
+    tasks, branch_steps = protocol['tasks_in_order'], protocol['branch_steps']
+    if len(tasks) != len(branch_steps) or len(set(tasks)) != len(tasks):
+        raise ValueError('invalid fixed task plan')
+    for task in tasks:
+        path = args.recorded_root / f"seed_{protocol['environment_seed']}" / task
+        if not all((path / name).is_file() for name in ['run_0.hdf5', 'env_cfg.json']):
+            raise FileNotFoundError(f'missing recorded input for {task}')
+    results = []
+    for task_id, (task, branch_step) in enumerate(zip(tasks, branch_steps)):
+        if time.time() >= deadline - 180:
+            break
+        state = args.output_dir / task
+        if state.exists():
+            raise FileExistsError(f'refusing to mix process blocks in existing state directory: {state}')
+        container = f'imagined-cosmos3-capability-{task_id}'
+        command = ['sudo', 'docker', 'run', '--rm', '--name', container, '--runtime=nvidia',
+                   '--gpus', 'all', '--network', 'host', '--ipc', 'host',
+                   '-e', 'ACCEPT_EULA=Y', '-e', 'OMNI_KIT_ACCEPT_EULA=YES',
+                   '-e', 'VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json',
+                   '-e', 'PYTHONPATH=/research/src:/workspace/robolab',
+                   '-e', 'OPENAI_API_KEY_FILE=/run/imagined-openai-key',
+                   '-v', str(args.code_root.resolve()) + ':/research:ro',
+                   '-v', str(args.output_dir) + ':' + str(args.output_dir),
+                   '-v', str(args.recorded_root.resolve()) + ':/recorded_inputs:ro',
+                   '-v', str(args.api_key_file.resolve()) + ':/run/imagined-openai-key:ro',
+                   '--workdir', '/workspace/robolab', '--entrypoint', '/workspace/isaaclab/isaaclab.sh', args.image,
+                   '-p', '/research/scripts/run_cosmos3_robolab_branches.py', '--headless', '--device', 'cuda:0',
+                   '--task', task, '--remote-host', 'localhost', '--remote-port', str(args.port),
+                   '--recorded-hdf5', f"/recorded_inputs/seed_{protocol['environment_seed']}/{task}/run_0.hdf5",
+                   '--output-dir', str(state), '--branch-step', str(branch_step),
+                   '--branch-seeds', *map(str, protocol['candidate_seeds']),
+                   '--continuation-seeds', *map(str, protocol['continuation_seeds']),
+                   '--capability-recipient-seed', str(protocol['recipient_seed']),
+                   '--capability-task-id', str(task_id), '--capability-deadline-unix', str(deadline),
+                   '--prospective-capability', '--study-id', f'cosmos3-capability-20261219-task{task_id}']
+        freeze_json(args.output_dir / f'launch_{task_id}.json', {'task': task, 'started_at_unix': time.time(),
+                    'image': args.image, 'task_id': task_id, 'input_state_seed': protocol['environment_seed']})
+        with (args.output_dir / f'{task}.log').open('w') as stream:
+            process = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT)
+            try:
+                return_code = process.wait(timeout=max(1, deadline - time.time()))
+            except subprocess.TimeoutExpired:
+                subprocess.run(['sudo', 'docker', 'stop', '-t', '10', container], timeout=30, check=False,
+                               stdout=subprocess.DEVNULL)
+                return_code = process.wait(timeout=30)
+        result = {'task': task, 'return_code': return_code, 'summary_written': (state / 'summary.json').exists(),
+                  'finished_at_unix': time.time()}
+        freeze_json(args.output_dir / f'exit_{task_id}.json', result)
+        results.append(result)
+        print(json.dumps(result), flush=True)
+        if return_code != 0 or not result['summary_written']:
+            # Stop systemic simulator/server failures; retain them for diagnosis.
+            break
+    freeze_json(args.output_dir / 'campaign_finished.json', {'results': results, 'at_unix': time.time(),
+                'states_planned': len(tasks), 'states_attempted': len(results)})
+
+
+if __name__ == '__main__':
+    main()

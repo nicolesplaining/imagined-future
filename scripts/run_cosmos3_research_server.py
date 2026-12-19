@@ -622,10 +622,17 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8001)
+    parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--registry-limit", type=int, default=256)
     parser.add_argument("--attention-instrumentation", action="store_true")
+    parser.add_argument("--disable-compile", action="store_true")
+    parser.add_argument("--gpu-memory-fraction", type=float, default=1.0)
     args = parser.parse_args()
+    if not 0 < args.gpu_memory_fraction <= 1:
+        parser.error("--gpu-memory-fraction must be in (0, 1]")
+    if args.gpu_memory_fraction < 1:
+        torch.cuda.set_per_process_memory_fraction(args.gpu_memory_fraction)
 
     # The public attention backend filter emits a Loguru debug call from inside
     # a torch.compile region when I4_ATTN_BACKENDS is set. Loguru reaches
@@ -647,7 +654,7 @@ def main() -> None:
 
     def build_without_guardrails(self, server_args):
         updates = {"guardrails": False}
-        if args.attention_instrumentation:
+        if args.attention_instrumentation or args.disable_compile:
             updates.update(use_torch_compile=False, use_cuda_graphs=False)
         return native_build_setup_args(self, server_args).model_copy(update=updates)
 
@@ -659,8 +666,8 @@ def main() -> None:
     )
     server_cls = _load_openpi_websocket_policy_server()
     hostname = socket.gethostname()
-    print(f"research server {hostname} listening on 0.0.0.0:{args.port}", flush=True)
-    server_cls(policy=service, host="0.0.0.0", port=args.port, metadata={}).serve_forever()
+    print(f"research server {hostname} listening on {args.host}:{args.port}", flush=True)
+    server_cls(policy=service, host=args.host, port=args.port, metadata={}).serve_forever()
 
 
 if __name__ == "__main__":

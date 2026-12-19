@@ -103,6 +103,11 @@ parser.add_argument(
 )
 parser.add_argument("--selection-recipients", type=int, default=3)
 parser.add_argument("--selection-max-steps", type=int, default=900)
+parser.add_argument("--prospective-capability", action="store_true")
+parser.add_argument("--capability-task-id", type=int, default=0)
+parser.add_argument("--capability-recipient-seed", type=int, default=829)
+parser.add_argument("--capability-deadline-unix", type=float, default=float("inf"))
+parser.add_argument("--capability-smoke", action="store_true")
 parser.add_argument(
     "--native-screen-only",
     action="store_true",
@@ -597,6 +602,20 @@ def main() -> None:
             restore_image_errors.append(int(np.abs(replay_image.astype(np.int16) - initial_image).max()))
         if len(set(restore_digests)) != 1:
             raise RuntimeError(f"branch state restore is not exact: {restore_digests}")
+        if args.prospective_capability:
+            from imagined_future.cosmos3_capability import run_prospective_capability
+
+            run_prospective_capability(
+                args=args, get_env=lambda: env, restore=restore, pack=pack, client=client,
+                branch_state=branch_state, initial_request=initial_request,
+                instruction=env_cfg.instruction, study_id=study_id,
+                environment_seed=recorded_environment_seed, progress=progress,
+                restore_audit={"state_digests": restore_digests,
+                               "image_maximum_absolute_errors": restore_image_errors,
+                               "prefix_maximum_state_error": prefix_validator.max_drift},
+            )
+            progress("completed")
+            os._exit(0)
         progress(
             "restore_audit_passed",
             restore_strategy=args.restore_strategy,
@@ -1787,6 +1806,12 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
+        if args.prospective_capability:
+            from imagined_future.capability import freeze_json
+            failure_path = args.output_dir / "setup_failure.json"
+            if not failure_path.exists():
+                freeze_json(failure_path, {"status": "error", "phase": "prospective capability setup",
+                                          "error_type": type(error).__name__, "error": str(error)})
         print(f"RoboLab branch pilot failed: {error}", flush=True)
         traceback.print_exc()
         raise
