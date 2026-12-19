@@ -1,0 +1,121 @@
+"""Outcome-blind selection and paired analysis for capability experiments."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Sequence
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class CapabilityArm:
+    name: str
+    candidates: int = 4
+    noise_scope: str = "all"
+    scorer: str = "value"
+    transfer: str = "none"
+    strength: float = 1.0
+    active_calls: tuple[int, ...] | None = None
+
+    def __post_init__(self) -> None:
+        if self.candidates < 1 or self.noise_scope not in {"all", "future", "action"}:
+            raise ValueError("invalid candidate count or noise scope")
+        if self.scorer not in {"random", "value", "vision", "vision_feasible"}:
+            raise ValueError("invalid scorer")
+        if self.transfer not in {"none", "all", "wrist", "primary", "self"}:
+            raise ValueError("invalid transfer modality")
+        if not 0 <= self.strength <= 1:
+            raise ValueError("strength must be in [0, 1]")
+        if self.active_calls is not None and (
+            not self.active_calls or min(self.active_calls) < 0
+            or len(set(self.active_calls)) != len(self.active_calls)
+        ):
+            raise ValueError("active calls must be nonempty, unique, and nonnegative")
+
+
+ARMS = {
+    arm.name: arm for arm in (
+        CapabilityArm("native", candidates=1, scorer="random"),
+        CapabilityArm("random4", scorer="random"),
+        CapabilityArm("value4"),
+        CapabilityArm("future_search4", noise_scope="future"),
+        CapabilityArm("action_search4", noise_scope="action"),
+        CapabilityArm("value4_all", transfer="all"),
+        CapabilityArm("value4_wrist", transfer="wrist"),
+        CapabilityArm("value4_primary", transfer="primary"),
+        CapabilityArm("value4_wrist_half", transfer="wrist", strength=0.5),
+        CapabilityArm("value4_wrist_early", transfer="wrist", active_calls=(0,)),
+        CapabilityArm("self_clamp", scorer="random", transfer="self"),
+        CapabilityArm("vision4", scorer="vision"),
+        CapabilityArm("vision4_wrist", scorer="vision", transfer="wrist"),
+        CapabilityArm("vision_feasible4", scorer="vision_feasible"),
+    )
+}
+
+
+def derived_seed(*coordinates: int) -> int:
+    """Stable independent RNG streams; never depend on arm or observed outcome."""
+    return int(np.random.SeedSequence(coordinates).generate_state(1)[0] % (2**31 - 1))
+
+
+def select_candidate(scores: Sequence[float], *, random_seed: int, random: bool = False) -> int:
+    values = np.asarray(scores, dtype=np.float64)
+    if values.ndim != 1 or not len(values) or not np.isfinite(values).all():
+        raise ValueError("candidate scores must be a nonempty finite vector")
+    generator = np.random.default_rng(random_seed)
+    eligible = np.arange(len(values)) if random else np.flatnonzero(values == values.max())
+    return int(generator.choice(eligible))
+
+
+def freeze_json(path: Path, value: Any) -> str:
+    """Create a selection/protocol record once, before environment execution."""
+    content = json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x") as stream:
+        stream.write(content)
+        stream.flush()
+        import os
+        os.fsync(stream.fileno())
+    return hashlib.sha256(content.encode()).hexdigest()
+
+
+def arm_manifest(names: Sequence[str]) -> list[dict[str, Any]]:
+    if len(names) != len(set(names)):
+        raise ValueError("arm names must be unique")
+    return [asdict(ARMS[name]) for name in names]
+
+
+def paired_success_difference(
+    rows: Sequence[dict[str, Any]], treatment: str, control: str, *, seed: int = 1901,
+    bootstrap_replicates: int = 10000,
+) -> dict[str, Any]:
+    """Average paired rollout seeds within state before resampling states."""
+    table: dict[tuple[int, int, int], dict[str, bool]] = {}
+    for row in rows:
+        if row.get("status") != "complete" or row["arm"] not in {treatment, control}:
+            continue
+        key = (int(row["task_id"]), int(row["initial_state_index"]), int(row["seed"]))
+        if row["arm"] in table.setdefault(key, {}):
+            raise ValueError(f"duplicate completed episode {key} {row['arm']}")
+        table[key][row["arm"]] = bool(row["success"])
+    states: dict[tuple[int, int], list[float]] = {}
+    for key, arms in table.items():
+        if treatment in arms and control in arms:
+            states.setdefault(key[:2], []).append(float(arms[treatment]) - float(arms[control]))
+    values = np.array([np.mean(x) for x in states.values()], dtype=np.float64)
+    result: dict[str, Any] = {
+        "treatment": treatment, "control": control, "paired_states": len(states),
+        "paired_episodes": sum(map(len, states.values())),
+        "state_effects": {f"task{t}_init{s}": float(np.mean(v)) for (t, s), v in states.items()},
+        "mean_success_difference": float(values.mean()) if len(values) else None,
+        "bootstrap_95ci": None,
+    }
+    if len(values) > 1:
+        rng = np.random.default_rng(seed)
+        estimates = rng.choice(values, size=(bootstrap_replicates, len(values))).mean(axis=1)
+        result["bootstrap_95ci"] = np.quantile(estimates, [0.025, 0.975]).tolist()
+    return result
