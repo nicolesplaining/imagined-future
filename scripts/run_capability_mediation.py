@@ -24,6 +24,8 @@ def main():
     parser.add_argument("--deadline-unix", type=float, required=True)
     parser.add_argument("--lock-file", type=Path, required=True)
     parser.add_argument("--max-hours", type=float, default=2)
+    parser.add_argument("--shared-compute", action="store_true",
+                        help="Use an independent lock while sharing the GPU with the main campaign.")
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     freeze_json(args.output_dir / "mediation_protocol.json", {
@@ -34,7 +36,9 @@ def main():
         "primary_comparison": "selected-minus-random gain without blocking minus selected-minus-random gain with future blocking",
         "disruption_control": "repeat the interaction with the same number of current-state frames blocked",
         "deadline_unix": args.deadline_unix, "maximum_hours": args.max_hours,
-        "resource_rule": "wait for the main campaign lock; run only within the remaining compute window",
+        "resource_rule": ("independent experiment lock; share GPU with the main campaign; wall-clock timing is not isolated"
+                          if args.shared_compute else
+                          "wait for the main campaign lock; run only within the remaining compute window"),
     })
     with args.lock_file.open("a") as lock:
         while True:

@@ -104,6 +104,7 @@ def run_prospective_capability(*, args, get_env, restore, pack, client, branch_s
         "intervention": "full predicted-future clamp at first query only; subsequent native inference",
         "outcome": "RoboLab task success termination; timeout or cap is failure; errors excluded and retained",
         "execution_order": "fixed seeded permutation of arm/continuation pairs, before outcomes",
+        "randomization_coordinates": "environment seed, task id, fixed independent stream id",
         "task_selection": "six prior paper tasks at environment seed 101, without donor separation screening",
         "restore_audit": restore_audit, "smoke": args.capability_smoke, "created_at_unix": time.time(),
     })
@@ -134,11 +135,11 @@ def run_prospective_capability(*, args, get_env, restore, pack, client, branch_s
     save_npz(root / "candidates.npz", actions=actions, predicted_videos=videos,
              recipient_action=responses[-1]["action"], recipient_predicted_video=responses[-1]["video"])
     freeze_json(root / "candidate_metadata.json", serializable(responses))
-    order = np.random.default_rng(derived_seed(environment_seed, 1501)).permutation(len(seeds))
+    order = np.random.default_rng(derived_seed(environment_seed, args.capability_task_id, 1501)).permutation(len(seeds))
     montage = video_montage(initial_request["observation/image"], videos, order)
     ranker = VisionFutureRanker(max_requests=3)
     scores = ranker.rank_montage(montage, order, VIDEO_PROMPT + instruction, output_dir=root / "ranker")
-    choices = choose_video_candidates(scores, actions, seed=derived_seed(environment_seed, 1503))
+    choices = choose_video_candidates(scores, actions, seed=derived_seed(environment_seed, args.capability_task_id, 1503))
     selection = {"choices": choices, "scores": scores, "frozen_at_unix": time.time(),
                  "candidate_seeds": seeds, "state_hash": next(iter(state_hashes)),
                  "executed_candidate_outcomes_seen": False}
@@ -167,7 +168,7 @@ def run_prospective_capability(*, args, get_env, restore, pack, client, branch_s
     jobs = [(name, int(seed)) for name in first_chunks for seed in args.continuation_seeds]
     if args.capability_smoke:
         jobs = [("native", int(args.continuation_seeds[0])), ("progress_transfer", int(args.continuation_seeds[0]))]
-    generator = np.random.default_rng(derived_seed(environment_seed, 1507))
+    generator = np.random.default_rng(derived_seed(environment_seed, args.capability_task_id, 1507))
     jobs = [jobs[index] for index in generator.permutation(len(jobs))]
     freeze_json(root / "execution_plan.json", {"jobs": jobs, "selection_sha256": selection_sha})
     completed = []

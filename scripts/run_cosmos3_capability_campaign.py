@@ -19,6 +19,8 @@ def main():
     parser.add_argument('--api-key-file', type=Path, required=True)
     parser.add_argument('--image', default='robolab:overnight-2026-09-03')
     parser.add_argument('--port', type=int, default=8013)
+    parser.add_argument('--warp-package', type=Path)
+    parser.add_argument('--kit-cache', type=Path)
     args = parser.parse_args()
     args.output_dir = args.output_dir.resolve()
     protocol = json.loads((args.output_dir / 'campaign_protocol.json').read_text())
@@ -38,16 +40,26 @@ def main():
         if state.exists():
             raise FileExistsError(f'refusing to mix process blocks in existing state directory: {state}')
         container = f'imagined-cosmos3-capability-{task_id}'
+        runtime_mounts = []
+        if args.warp_package:
+            if not (args.warp_package / '__init__.py').is_file():
+                raise FileNotFoundError('missing complete Warp compatibility package')
+            runtime_mounts.extend(['-v', str(args.warp_package.resolve()) +
+                                   ':/isaac-sim/extscache/omni.warp.core-1.7.1+lx64/warp:ro'])
+        if args.kit_cache:
+            args.kit_cache.mkdir(parents=True, exist_ok=True)
+            runtime_mounts.extend(['-v', str(args.kit_cache.resolve()) + ':/isaac-sim/kit/cache'])
         command = ['sudo', 'docker', 'run', '--rm', '--name', container, '--runtime=nvidia',
                    '--gpus', 'all', '--network', 'host', '--ipc', 'host',
                    '-e', 'ACCEPT_EULA=Y', '-e', 'OMNI_KIT_ACCEPT_EULA=YES',
-                   '-e', 'VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json',
+                   '-e', 'VK_DRIVER_FILES=/etc/vulkan/icd.d/nvidia_icd.json',
                    '-e', 'PYTHONPATH=/research/src:/workspace/robolab',
                    '-e', 'OPENAI_API_KEY_FILE=/run/imagined-openai-key',
                    '-v', str(args.code_root.resolve()) + ':/research:ro',
                    '-v', str(args.output_dir) + ':' + str(args.output_dir),
                    '-v', str(args.recorded_root.resolve()) + ':/recorded_inputs:ro',
                    '-v', str(args.api_key_file.resolve()) + ':/run/imagined-openai-key:ro',
+                   *runtime_mounts,
                    '--workdir', '/workspace/robolab', '--entrypoint', '/workspace/isaaclab/isaaclab.sh', args.image,
                    '-p', '/research/scripts/run_cosmos3_robolab_branches.py', '--headless', '--device', 'cuda:0',
                    '--task', task, '--remote-host', 'localhost', '--remote-port', str(args.port),
@@ -59,7 +71,8 @@ def main():
                    '--capability-task-id', str(task_id), '--capability-deadline-unix', str(deadline),
                    '--prospective-capability', '--study-id', f'cosmos3-capability-20261219-task{task_id}']
         freeze_json(args.output_dir / f'launch_{task_id}.json', {'task': task, 'started_at_unix': time.time(),
-                    'image': args.image, 'task_id': task_id, 'input_state_seed': protocol['environment_seed']})
+                    'image': args.image, 'task_id': task_id, 'input_state_seed': protocol['environment_seed'],
+                    'warp_compatibility_overlay': str(args.warp_package) if args.warp_package else None})
         with (args.output_dir / f'{task}.log').open('w') as stream:
             process = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT)
             try:
