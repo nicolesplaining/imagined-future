@@ -12,6 +12,26 @@ import numpy as np
 from imagined_future.statistics import cluster_bootstrap_mean
 
 
+def standalone_generation_cost(label, candidate_count, rows):
+    """Account for fresh-cache dependencies in the current research server API."""
+    if any('queries' not in row for row in rows):
+        return None
+    if label == 'native':
+        setup = 1
+    elif label == 'self_clamp':
+        setup = 2  # Native recipient registration, then re-generation with its future.
+    elif label.endswith('_transfer'):
+        setup = candidate_count + 2  # Candidate pool, native recipient, and clamped generation.
+    else:
+        setup = candidate_count  # Execute one action from the shared candidate pool.
+    return {
+        'first_query_generations': setup,
+        'mean_total_model_generations': float(np.mean([setup + row['queries'] - 1 for row in rows])),
+        'visual_ranking_calls': int(label.startswith(('progress_', 'feasible_'))),
+        'scope': 'Derived standalone recipe with an initially empty server registry and the same candidate pool. Not an isolated runtime or FLOP measurement; repeatability audits excluded.',
+    }
+
+
 def ranking_diagnostics(selection, candidate_success, candidate_completion_steps=None):
     """Descriptive within-pool discrimination, never an outcome-based selector."""
     outcomes = np.asarray(candidate_success, dtype=float)
@@ -97,6 +117,17 @@ def summarize(root):
                 } for group in groups for seed in seeds if all((name, seed) in complete for name in group)],
             }
         count = len(protocol['candidate_seeds'])
+        if (folder / 'first_chunks.npz').exists() and (folder / 'repeat_audit.json').exists():
+            with np.load(folder / 'first_chunks.npz', allow_pickle=False) as payload:
+                clamp_count = sum(name == 'self_clamp' or name.endswith('_transfer') for name in payload.files)
+            state['experiment_generation_accounting'] = {
+                'shared_setup': count + 1 + 1 + clamp_count,
+                'shared_setup_components': {'candidates': count, 'recipient': 1, 'recipient_repeat_audit': 1,
+                                            'clamped_generations': clamp_count},
+                'completed_episode_native_continuations': sum(row['queries'] - 1 for row in complete.values())
+                    if all('queries' in row for row in complete.values()) else None,
+                'scope': 'Successful generations represented by setup artifacts and completed episodes. Shared setup is counted once for the experiment, not once per continuation. Failed or unfinished requests are not included.',
+            }
         arms = {'random_candidate': [f'candidate_{i}' for i in range(count)],
                 'native': ['native'], 'self_clamp': ['self_clamp'], 'random_transfer': ['random_transfer']}
         for name in ['progress', 'feasible', 'action_medoid']:
@@ -110,7 +141,8 @@ def summarize(root):
             state['metrics'][label] = {'success': float(np.mean([r['success'] for r in selected])),
                 'restricted_completion_steps': float(np.mean([
                     r['policy_steps'] if r['success'] else protocol['max_steps'] for r in selected])),
-                'episodes': len(selected), 'continuation_seeds': seeds}
+                'episodes': len(selected), 'continuation_seeds': seeds,
+                'standalone_generation_cost': standalone_generation_cost(label, count, selected)}
         if 'random_candidate' in state['metrics']:
             outcomes = [np.mean([complete[(f'candidate_{i}', seed)]['success'] for seed in seeds])
                         for i in range(count)]
@@ -144,7 +176,7 @@ def summarize(root):
     return {'scope': 'Prospective Cosmos 3 one-time future selection and native closed-loop continuation',
             'inference': 'Descriptive state bootstrap; all prespecified continuation seeds required for each comparison; small samples and multiple comparisons preclude confirmatory claims',
             'controls': 'Random-candidate baseline averages all candidates, not the best observed outcome. Action medoid uses actions only. Direct-selection and transfer are separate comparisons.',
-            'computation': 'Future transfer requires additional generation. Shared hardware prevents isolated wall-clock comparisons.',
+            'computation': 'Standalone costs use current-API dependencies: native=1 initial generation, self clamp=2, selection from K candidates=K, transfer=K+2 (donors, registered native recipient, clamped generation), followed by one generation per continuation query. Random selection is charged the same K-candidate pool; drawing just one random native action is cheaper. VLM ranking and video decoding have additional costs. Shared hardware prevents isolated wall-clock comparisons.',
             'planned_tasks': planned,
             'tasks_without_protocol': [task for task in (planned or []) if task not in states],
             'states': states, 'aggregate': aggregate, 'errors': errors,
