@@ -20,6 +20,8 @@ class CapabilityArm:
     transfer: str = "none"
     strength: float = 1.0
     active_calls: tuple[int, ...] | None = None
+    attention_scope: str = "none"
+    attention_gate: float = 0.0
 
     def __post_init__(self) -> None:
         if self.candidates < 1 or self.noise_scope not in {"all", "future", "action"}:
@@ -30,6 +32,8 @@ class CapabilityArm:
             raise ValueError("invalid transfer modality")
         if not 0 <= self.strength <= 1:
             raise ValueError("strength must be in [0, 1]")
+        if self.attention_scope not in {"none", "future", "current", "random", "identity"} or not 0 <= self.attention_gate <= 1:
+            raise ValueError("invalid attention intervention")
         if self.active_calls is not None and (
             not self.active_calls or min(self.active_calls) < 0
             or len(set(self.active_calls)) != len(self.active_calls)
@@ -42,8 +46,11 @@ ARMS = {
         CapabilityArm("native", candidates=1, scorer="random"),
         CapabilityArm("random4", scorer="random"),
         CapabilityArm("value4"),
+        CapabilityArm("value5", candidates=5),
         CapabilityArm("future_search4", noise_scope="future"),
         CapabilityArm("action_search4", noise_scope="action"),
+        CapabilityArm("future_random4", noise_scope="future", scorer="random"),
+        CapabilityArm("action_random4", noise_scope="action", scorer="random"),
         CapabilityArm("value4_all", transfer="all"),
         CapabilityArm("value4_wrist", transfer="wrist"),
         CapabilityArm("value4_primary", transfer="primary"),
@@ -53,6 +60,11 @@ ARMS = {
         CapabilityArm("vision4", scorer="vision"),
         CapabilityArm("vision4_wrist", scorer="vision", transfer="wrist"),
         CapabilityArm("vision_feasible4", scorer="vision_feasible"),
+        CapabilityArm("future_gate_half", candidates=1, attention_scope="future", attention_gate=0.5),
+        CapabilityArm("future_gate_full", candidates=1, attention_scope="future", attention_gate=1.0),
+        CapabilityArm("current_gate_half", candidates=1, attention_scope="current", attention_gate=0.5),
+        CapabilityArm("random_gate_half", candidates=1, attention_scope="random", attention_gate=0.5),
+        CapabilityArm("attention_identity", candidates=1, attention_scope="identity"),
     )
 }
 

@@ -149,7 +149,9 @@ def main():
                                                         random=active_arm.scorer == "random")
                             selection = {"query": query, "policy_step": record["policy_steps"], "base_seed": base_seed,
                                          "active_arm": asdict(active_arm), "predicted_values": values, "scores": scores,
-                                         "selected": selected, "ranker": rank_record, "selected_at_unix": time.time()}
+                                         "selected": selected, "ranker": rank_record, "selected_at_unix": time.time(),
+                                         "transplant_source_index": 0 if active_arm.transfer == "self" else selected,
+                                         "candidate_noise_audits": [c.get("capability_noise_audit") for c in candidates]}
                             selection_hash = freeze_json(query_dir / "selection.json", selection)
                             prediction_arrays = {
                                 "candidate_actions": np.stack([np.asarray(c["actions"]) for c in candidates]),
@@ -164,6 +166,9 @@ def main():
                                 result = policy.transplant(observation, task.language, candidates[0], donor,
                                                            seed=base_seed, modality=active_arm.transfer,
                                                            strength=active_arm.strength, active_calls=active_arm.active_calls)
+                            if active_arm.attention_scope != "none":
+                                result = policy.gate_attention(observation, task.language, candidates[0], seed=base_seed,
+                                                               scope=active_arm.attention_scope, gate=active_arm.attention_gate)
                             normalized_actions = np.asarray(result["actions"])
                             if not np.isfinite(normalized_actions).all():
                                 raise ValueError("model produced nonfinite actions")
@@ -171,14 +176,19 @@ def main():
                             np.savez_compressed(query_dir / "predictions.npz", **prediction_arrays,
                                                 selected_actions=normalized_actions, environment_actions=actions)
                             execution = {"selection_sha256": selection_hash, "started_at_unix": time.time(),
-                                         "clamp": result.get("capability_clamp"), "executed_steps": 0}
+                                         "clamp": result.get("capability_clamp"),
+                                         "attention": result.get("capability_attention"), "executed_steps": 0}
                             del candidates, result, prediction_arrays
+                            executed_frames = [np.asarray(observation["primary_image"], dtype=np.uint8)]
                             for action in actions:
                                 if record["policy_steps"] >= args.max_policy_steps:
                                     break
                                 raw, _, done, _ = environment.step(action.tolist())
                                 record["policy_steps"] += 1
                                 execution["executed_steps"] += 1
+                                if execution["executed_steps"] % 4 == 0:
+                                    shown = prepare_observation(raw, 256, cfg.flip_images)
+                                    executed_frames.append(np.asarray(shown["primary_image"], dtype=np.uint8))
                                 success = bool(environment.check_success())
                                 terminated = bool(done) and not success
                                 if success or terminated:
@@ -186,6 +196,12 @@ def main():
                             record["queries"] += 1
                             execution.update(success=success, terminated=terminated,
                                              endpoint=goal_predicate_snapshot(environment))
+                            endpoint = prepare_observation(raw, 256, cfg.flip_images)
+                            np.savez_compressed(query_dir / "execution.npz",
+                                                primary_frames=np.stack(executed_frames), frame_stride=4,
+                                                endpoint_primary=np.asarray(endpoint["primary_image"]),
+                                                endpoint_wrist=np.asarray(endpoint["wrist_image"]),
+                                                endpoint_proprio=np.asarray(endpoint["proprio"]))
                             freeze_json(query_dir / "execution.json", execution)
                             print("CAPABILITY_QUERY " + json.dumps({"episode": episode_id, "query": query,
                                   "selected": selected, "values": values, "success": success}), flush=True)

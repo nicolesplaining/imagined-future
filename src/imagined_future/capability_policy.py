@@ -75,15 +75,50 @@ class CapabilityPolicy:
                 result = self.predict(observation, instruction, candidate_seed)
             else:
                 frames = groups.future if noise_scope == "future" else groups.action
+                audit = {}
                 def transform(initial, batch, *, _seed=candidate_seed):
                     if LatentFrameGroups.from_batch(batch) != groups:
                         raise RuntimeError("candidate latent layout changed")
-                    return resample_frames(initial, frames, seed=_seed,
-                                           standard_deviation=float(self.model.sde.sigma_max))
+                    changed = resample_frames(initial, frames, seed=_seed,
+                                              standard_deviation=float(self.model.sde.sigma_max))
+                    untouched = sorted(set(range(initial.shape[2])) - set(frames))
+                    error = float((changed[:, :, untouched] - initial[:, :, untouched]).abs().max().cpu())
+                    if error != 0:
+                        raise RuntimeError("candidate search changed an unselected noise coordinate")
+                    audit.update(noise_scope=noise_scope, changed_frames=list(frames),
+                                 maximum_nonselected_noise_error=error, noise_seed=_seed)
+                    return changed
                 with transform_model_initial_noise(self.model, transform):
                     result = self.predict(observation, instruction, base_seed)
+                result["capability_noise_audit"] = audit
             results.append(result)
         return results
+
+    def gate_attention(self, observation, instruction, reference, *, seed, scope, gate, layer=27):
+        from imagined_future.attention_ablation import restrict_future_to_action_attention
+        groups = LatentFrameGroups.from_batch(reference["data_batch"])
+        frames = groups.future
+        if scope == "current":
+            frames = groups.current
+        elif scope == "random":
+            count = int(reference["generated_latent"].shape[2])
+            choices = sorted(set(range(count)) - set(groups.action) - set(groups.future))
+            frames = tuple(sorted(np.random.default_rng(431).choice(choices, len(groups.future), replace=False).tolist()))
+        if len(frames) != len(groups.future):
+            raise RuntimeError("attention control must replace an equal number of frames")
+        with restrict_future_to_action_attention(
+            [self.model.net.blocks[layer]], action_frames=groups.action, future_frames=frames,
+            exclude_future_keys=scope != "identity", gate=gate, block_ids=[layer],
+        ) as audit:
+            result = self.predict(observation, instruction, seed)
+        error = float(np.abs(np.asarray(result["actions"]) - np.asarray(reference["actions"])).max())
+        if scope == "identity" and error != 0:
+            raise RuntimeError(f"all-key attention identity changed actions: {error}")
+        result["capability_attention"] = {
+            "layer": layer, "scope": scope, "gate": gate, "frames": list(frames),
+            "calls_by_block": audit.calls_by_block, "action_maximum_absolute_change": error,
+        }
+        return result
 
     def transplant(self, observation, instruction, recipient, donor, *, seed, modality,
                    strength=1.0, active_calls=None):
