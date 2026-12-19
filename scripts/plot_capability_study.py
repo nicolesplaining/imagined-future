@@ -66,6 +66,13 @@ def main():
             "Visual ranking": ["native", "random4", "value4", "vision4", "vision4_wrist", "vision_feasible4"],
             "Attention pathway": ["native", "future_gate_half", "future_gate_full", "current_gate_half", "random_gate_half", "attention_identity"],
         }
+        if 'value4_wrist_future_block' in arms:
+            groups = {
+                'Direct-action controls': ['native', 'random4', 'value4', 'value5'],
+                'Wrist-future transfer': ['native', 'value4', 'value4_wrist', 'random4_wrist'],
+                'Future interface blocked': ['native', 'value4_wrist', 'random4_wrist', 'value4_wrist_future_block', 'random4_wrist_future_block'],
+                'Current-state disruption control': ['native', 'value4_wrist', 'random4_wrist', 'value4_wrist_current_block', 'random4_wrist_current_block'],
+            }
         figure, axes = plt.subplots(2, 2, figsize=(12, 9), sharex=True, sharey=True)
         for axis, (title, candidates) in zip(axes.flat, groups.items(), strict=True):
             for name in candidates:

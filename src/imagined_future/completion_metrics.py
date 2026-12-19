@@ -52,6 +52,32 @@ def paired_completion_efficiency(rows, treatment, control, *, budget=520, seed=1
     }
 
 
+def paired_completion_interaction(rows, *, selected, random, blocked_selected, blocked_random,
+                                  budget=520, seed=1901, bootstrap_replicates=10000):
+    """Selection's physical-step saving without blocking minus its saving with blocking."""
+    weights = {selected: -1, random: 1, blocked_selected: 1, blocked_random: -1}
+    if len(weights) != 4:
+        raise ValueError('interaction requires four distinct arms')
+    table = completed_table(rows, weights)
+    states = defaultdict(list)
+    for key, entries in table.items():
+        states[key[:2]].append(sum(weights[arm] * restricted_completion_steps(row, budget=budget)
+                                  for arm, row in entries.items()))
+    values = np.array([np.mean(v) for v in states.values()])
+    interval = None
+    if len(values) > 1:
+        draws = np.random.default_rng(seed).choice(values, size=(bootstrap_replicates, len(values))).mean(1)
+        interval = np.quantile(draws, [.025, .975]).tolist()
+    return {
+        'scope': 'Exploratory physical-step interaction; positive means blocking reduces the selected-versus-random step saving. This is not task-success mediation.',
+        'cost_weights': weights, 'failure_cost': budget,
+        'paired_states': len(states), 'paired_episodes': sum(map(len, states.values())),
+        'mean_action_step_interaction': float(values.mean()) if len(values) else None,
+        'bootstrap_95ci': interval,
+        'state_effects': {f'task{t}_init{s}': float(np.mean(v)) for (t, s), v in states.items()},
+    }
+
+
 def completion_budget_curves(rows, arms, *, budget=520):
     if budget <= 0 or not arms or len(arms) != len(set(arms)):
         raise ValueError("positive budget and unique nonempty arms are required")
