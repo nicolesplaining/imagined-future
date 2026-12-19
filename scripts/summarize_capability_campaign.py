@@ -129,6 +129,16 @@ def summarize(root):
     stages['policy_validation']['frozen_family_selection'] = validation
     stages['self_refinement']['controller_result'] = reader.read(Path('self_refinement_v1/refinement_results.json'), optional=True)
     stages['self_refinement']['followup_protocol'] = reader.read(Path('self_refinement_v1/refinement_protocol.json'), optional=True)
+    recovery = reader.read(Path('failure_recovery_v1/recovery_protocol.json'), optional=True)
+    recovery_result = reader.read(Path('failure_recovery_v1/recovery_results.json'), optional=True)
+    for cohort in ['validation_states', 'replication_states']:
+        design = recovery['design'] if recovery else {}
+        recovery_comparisons = design.get('primary_success_comparisons', []) + design.get('secondary_modality_comparisons', [])
+        stage = policy_stage(reader, Path('failure_recovery_v1') / cohort, recovery_comparisons)
+        stage['population_scope'] = 'Exploratory recovery in states selected solely for prior native failures; fresh seeds, previously observed physical states. Not general-state performance.'
+        stage['enrollment'] = recovery['cohorts'][cohort] if recovery else None
+        stage['controller_result'] = recovery_result
+        stages['failure_recovery_' + cohort] = stage
     c3 = reader.read(Path('cosmos3_capability_v2/analysis.json'), optional=True)
     if c3:
         protocol = reader.read(Path('cosmos3_capability_v2/campaign_protocol.json'))
