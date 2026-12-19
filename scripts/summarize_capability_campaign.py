@@ -36,6 +36,36 @@ def fully_observed_states(rows, protocol):
     return eligible, coverage, len(expected)
 
 
+def completed_seed_prefix(rows, protocol):
+    """Retain only consecutive planned seed blocks complete for every state/arm."""
+    fully_observed_states(rows, protocol)  # Reject duplicate or unplanned records.
+    observed = {(r['task_id'], r['initial_state_index'], r['seed'], r['arm']): r for r in rows}
+    included = []
+    for seed in protocol['seeds']:
+        keys = [(task, state, seed, arm) for task, state, arm in
+                product(protocol['task_ids'], protocol['initial_states'], protocol['arms'])]
+        if not all(key in observed and observed[key]['status'] == 'complete' for key in keys):
+            break
+        included.append(seed)
+    return [row for row in rows if row['seed'] in included], included
+
+
+def classify_errors(rows):
+    errors = [row for row in rows if row['status'] == 'error']
+    budget = sum(row.get('error_type') == 'TimeoutError'
+                 and row.get('error') == 'campaign deadline reached mid-episode' for row in errors)
+    return {'administrative_budget_interruptions': budget, 'other_runtime_errors': len(errors) - budget,
+            'scope': 'Both remain unknown task outcomes; the original error records are unchanged.'}
+
+
+def comparison_estimates(rows, comparisons, protocol):
+    return [{
+        'success': paired_success_difference(rows, treatment, control),
+        'physical_steps_and_inference': paired_completion_efficiency(rows, treatment, control,
+                                                                    budget=protocol['max_policy_steps']),
+    } for treatment, control in comparisons if treatment in protocol['arms'] and control in protocol['arms']]
+
+
 class ArtifactReader:
     def __init__(self, root):
         self.root, self.hashes = root, {}
@@ -49,7 +79,7 @@ class ArtifactReader:
         return json.loads(content)
 
 
-def policy_stage(reader, relative, comparisons):
+def policy_stage(reader, relative, comparisons, *, describe_seed_prefix=False):
     protocol = reader.read(relative / 'protocol.json', optional=True)
     if protocol is None:
         return {'status': 'not_started'}
@@ -73,20 +103,33 @@ def policy_stage(reader, relative, comparisons):
         'inference_calls': values['mean_inference_calls'],
     } for arm, values in curves['arms'].items()}
     audit = reader.read(relative / 'integrity_audit.json', optional=True)
+    prefix_summary = None
+    if describe_seed_prefix:
+        prefix_rows, included = completed_seed_prefix(rows, protocol)
+        prefix_summary = {
+            'scope': 'Post-hoc descriptive coverage analysis, not the prespecified full-seed primary analysis. Include only the consecutive prefix of planned seeds completed for every enrolled state and every arm; task failures stay included. Stop at the first incomplete/error-containing block, regardless of later outcomes. No new significance claim.',
+            'planned_seeds': protocol['seeds'], 'included_seeds': included,
+            'excluded_seeds': protocol['seeds'][len(included):],
+            'records': len(prefix_rows),
+            'counts_by_arm': {arm: {
+                'completed': sum(row['arm'] == arm for row in prefix_rows),
+                'successes': sum(row['arm'] == arm and row['success'] for row in prefix_rows),
+                'task_failures': sum(row['arm'] == arm and not row['success'] for row in prefix_rows),
+            } for arm in protocol['arms']},
+            'comparisons': comparison_estimates(prefix_rows, comparisons, protocol) if included else [],
+        }
     return {
         'planned': planned, 'terminal_records': len(rows), 'without_terminal_record': planned - len(rows),
         'completed': sum(row['status'] == 'complete' for row in rows),
         'runtime_errors': sum(row['status'] == 'error' for row in rows),
+        'error_classification': classify_errors(rows),
         'task_coverage': coverage, 'all_observed_counts_by_arm': by_arm,
         'all_observed_counts_scope': 'Raw coverage counts have unequal exposure while running; compare paired estimates below.',
         'complete_state_scope': 'Sensitivity summary requiring all prespecified arms and seeds within each physical state; stricter than available-seed summaries in individual run analyses.',
         'fully_observed_states': curves['paired_states'], 'fully_observed_state_seed_units': curves['paired_episodes'],
         'complete_state_metrics': matched_metrics,
-        'complete_state_comparisons': [{
-            'success': paired_success_difference(matched, treatment, control),
-            'physical_steps_and_inference': paired_completion_efficiency(matched, treatment, control,
-                                                                        budget=protocol['max_policy_steps']),
-        } for treatment, control in comparisons if treatment in protocol['arms'] and control in protocol['arms']],
+        'complete_state_comparisons': comparison_estimates(matched, comparisons, protocol),
+        'descriptive_completed_seed_prefix': prefix_summary,
         'artifact_audit': None if audit is None else {
             'passed': audit['passed'], 'errors': audit['errors'], 'warnings': audit['warnings'],
             'scope': audit['scope'], 'source': str(relative / 'integrity_audit.json'),
@@ -134,7 +177,8 @@ def summarize(root):
     for cohort in ['validation_states', 'replication_states']:
         design = recovery['design'] if recovery else {}
         recovery_comparisons = design.get('primary_success_comparisons', []) + design.get('secondary_modality_comparisons', [])
-        stage = policy_stage(reader, Path('failure_recovery_v1') / cohort, recovery_comparisons)
+        stage = policy_stage(reader, Path('failure_recovery_v1') / cohort, recovery_comparisons,
+                             describe_seed_prefix=True)
         stage['population_scope'] = 'Exploratory recovery in states selected solely for prior native failures; fresh seeds, previously observed physical states. Not general-state performance.'
         stage['enrollment'] = recovery['cohorts'][cohort] if recovery else None
         stage['controller_result'] = recovery_result
