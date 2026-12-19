@@ -70,3 +70,18 @@ def test_summary_copied_before_query_artifacts_does_not_publish_partial_episode(
     report = build_public_snapshot(source, public)
     assert report["episodes"] == []
     assert "incomplete local cache" in report["deferred_incomplete_json"][0]
+
+
+def test_older_smoke_without_recorded_frames_is_retained_and_labeled(tmp_path):
+    source, public = tmp_path / "source", tmp_path / "public"
+    folder = complete_episode(source, status="smoke")
+    path = folder / "summary.json"
+    summary = json.loads(path.read_text())
+    summary["queries"] = 1
+    path.write_text(json.dumps(summary))
+    (folder / "query_000/execution.json").write_text('{"executed_steps": 16}')
+    (folder / "query_000/predictions.npz").write_bytes(b"archived predictions")
+    report = build_public_snapshot(source, public)
+    assert len(report["episodes"]) == 1
+    assert report["episodes"][0]["recorded_execution_queries"] == 0
+    assert report["episodes"][0]["status"] == "smoke"

@@ -13,6 +13,7 @@ from matplotlib.patches import Patch
 import numpy as np
 
 from imagined_future.capability import paired_success_difference
+from imagined_future.completion_metrics import completion_budget_curves
 
 
 def main():
@@ -56,6 +57,34 @@ def main():
     for suffix in ("png", "pdf"):
         figure.savefig(output / f"trial_outcomes.{suffix}", dpi=180, bbox_inches="tight")
     plt.close(figure)
+
+    curves = completion_budget_curves(rows, arms, budget=protocol["max_policy_steps"])
+    if curves["paired_states"]:
+        groups = {
+            "Candidate search": ["native", "random4", "value4", "value5", "future_search4", "action_search4", "future_random4"],
+            "Future content": ["native", "value4", "value4_wrist", "value4_primary", "value4_all", "self_clamp"],
+            "Visual ranking": ["native", "random4", "value4", "vision4", "vision4_wrist", "vision_feasible4"],
+            "Attention pathway": ["native", "future_gate_half", "future_gate_full", "current_gate_half", "random_gate_half", "attention_identity"],
+        }
+        figure, axes = plt.subplots(2, 2, figsize=(12, 9), sharex=True, sharey=True)
+        for axis, (title, candidates) in zip(axes.flat, groups.items(), strict=True):
+            for name in candidates:
+                if name in curves["arms"]:
+                    axis.step(curves["action_budgets"], curves["arms"][name]["success_at_budget"],
+                              where="post", label=name, linestyle="--" if name in {"native", "random4", "value4", "value5"} else "-")
+            axis.set_title(title)
+            axis.set_ylim(-.02, 1.02)
+            axis.set_xlim(0, protocol["max_policy_steps"])
+            axis.set_xlabel("Physical action-step budget")
+            axis.set_ylabel("Task success fraction")
+            axis.legend(fontsize=8, loc="upper left")
+            axis.spines[["top", "right"]].set_visible(False)
+        figure.suptitle(f"{args.run_dir.name}: secondary completion-budget curves\n"
+                       f"Identical matched units: {curves['paired_states']} states, {curves['paired_episodes']} state/seed pairs; inference cost differs", fontsize=12)
+        figure.tight_layout(rect=(0, 0, 1, .94))
+        for suffix in ("png", "pdf"):
+            figure.savefig(output / f"completion_budget_curves.{suffix}", dpi=180, bbox_inches="tight")
+        plt.close(figure)
 
     effects = [paired_success_difference(rows, arm, args.control) for arm in arms if arm != args.control]
     effects = [x for x in effects if x["paired_states"]]

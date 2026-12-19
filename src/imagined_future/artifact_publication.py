@@ -82,7 +82,7 @@ def build_public_snapshot(source_root: Path, staging_root: Path, *, forbidden_va
         if summary["status"] in {"complete", "smoke"} and "queries" in summary:
             executions = list(folder.glob("query_*/execution.json"))
             complete_copy = len(executions) == summary["queries"] and all(
-                all((item.parent / name).is_file() for name in ["selection.json", "predictions.npz", "execution.npz"])
+                all((item.parent / name).is_file() for name in ["selection.json", "predictions.npz"])
                 for item in executions
             )
             if not complete_copy:
@@ -136,7 +136,9 @@ def build_public_snapshot(source_root: Path, staging_root: Path, *, forbidden_va
                          "summary": str(summary_relative), "archive_sha256": old["archive_sha256"],
                          "status": summary["status"], "arm": summary["arm"], "task_id": summary["task_id"],
                          "initial_state_index": summary["initial_state_index"], "seed": summary["seed"],
-                         "success": summary.get("success"), "files": len(files)})
+                         "success": summary.get("success"), "files": len(files),
+                         "completed_queries": summary.get("queries"),
+                         "recorded_execution_queries": len(list(folder.glob("query_*/execution.npz")))})
     for path in sorted(source_root.rglob("*")):
         relative = path.relative_to(source_root)
         if not eligible_file(path, relative) or path.name in LOCAL_ONLY:

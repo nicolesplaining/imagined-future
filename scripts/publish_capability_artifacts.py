@@ -20,6 +20,7 @@ def main():
     parser.add_argument("--token-file", type=Path)
     parser.add_argument("--sensitive-file", type=Path, action="append", default=[])
     parser.add_argument("--source-lock", type=Path, help="Coordinate a snapshot with a local rsync/cache writer.")
+    parser.add_argument("--sync-status", type=Path, help="Require a completed successful local cache synchronization.")
     parser.add_argument("--upload", action="store_true")
     args = parser.parse_args()
     args.staging_root.parent.mkdir(parents=True, exist_ok=True)
@@ -34,6 +35,11 @@ def main():
             args.source_lock.parent.mkdir(parents=True, exist_ok=True)
             source_lock = stack.enter_context(args.source_lock.open("a"))
             fcntl.flock(source_lock, fcntl.LOCK_EX)
+        if args.sync_status:
+            status = json.loads(args.sync_status.read_text())
+            codes = status.get("rsync_return_codes", [status.get("rsync_return_code", 0)])
+            if status.get("sync_in_progress") or any(codes):
+                raise RuntimeError("artifact cache has not completed a successful synchronization")
         manifest = build_public_snapshot(args.source_root, args.staging_root, forbidden_values=forbidden)
     result = {"repo_id": args.repo_id, "staged_episodes": len(manifest["episodes"]),
               "deferred_json": len(manifest["deferred_incomplete_json"]), "uploaded": False}
