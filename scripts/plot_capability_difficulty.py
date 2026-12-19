@@ -20,6 +20,9 @@ LABELS = {
     'self_clamp': 'Reinsert own full future',
     'value4_wrist': 'Insert best-value wrist future',
     'random4_wrist': 'Insert random wrist future',
+    'random2': 'Random candidate (2)',
+    'value2': 'Best-value action (2)',
+    'self_refine2': 'Reinsert own future (2 generations)',
 }
 
 
