@@ -50,6 +50,7 @@ ARMS = {
         CapabilityArm("self_wrist2", candidates=1, scorer="random", transfer="wrist"),
         CapabilityArm("self_primary2", candidates=1, scorer="random", transfer="primary"),
         CapabilityArm("random4", scorer="random"),
+        CapabilityArm("random5", candidates=5, scorer="random"),
         CapabilityArm("value4"),
         CapabilityArm("value5", candidates=5),
         CapabilityArm("future_search4", noise_scope="future"),
