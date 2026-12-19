@@ -94,7 +94,7 @@ def main():
         figure, axes = plt.subplots(1, 2, sharey=True, figsize=(15, max(4.5, .48 * len(comparisons) + 2.2)))
         for axis, measure, title in zip(axes,
                 ['success_difference', 'completion_steps_saved'],
-                ['Paired task-success difference', 'Paired physical action steps saved'], strict=True):
+                ['Paired task-success difference', 'Paired completion cost saved (step units)'], strict=True):
             all_values = []
             for index, name in enumerate(comparisons):
                 estimate = analysis['aggregate'][name][measure]

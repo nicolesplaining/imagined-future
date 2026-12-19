@@ -141,6 +141,8 @@ def summarize(root):
             state['metrics'][label] = {'success': float(np.mean([r['success'] for r in selected])),
                 'restricted_completion_steps': float(np.mean([
                     r['policy_steps'] if r['success'] else protocol['max_steps'] for r in selected])),
+                'mean_executed_action_steps': float(np.mean([r['policy_steps'] for r in selected])),
+                'failure_penalty_steps': protocol['max_steps'],
                 'episodes': len(selected), 'continuation_seeds': seeds,
                 'standalone_generation_cost': standalone_generation_cost(label, count, selected)}
         if 'random_candidate' in state['metrics']:
@@ -175,6 +177,7 @@ def summarize(root):
     planned = json.loads(campaign_path.read_text())['tasks_in_order'] if campaign_path.exists() else None
     return {'scope': 'Prospective Cosmos 3 one-time future selection and native closed-loop continuation',
             'inference': 'Descriptive state bootstrap; all prespecified continuation seeds required for each comparison; small samples and multiple comparisons preclude confirmatory claims',
+            'completion_cost': 'A success costs its executed action steps; a task failure costs the prespecified max_steps penalty. Environment timeouts can occur earlier than this penalty. Cost differences involving failures are penalty-score differences, not literal executed actions saved. Raw executed steps are reported separately.',
             'controls': 'Random-candidate baseline averages all candidates, not the best observed outcome. Action medoid uses actions only. Direct-selection and transfer are separate comparisons.',
             'computation': 'Standalone costs use current-API dependencies: native=1 initial generation, self clamp=2, selection from K candidates=K, transfer=K+2 (donors, registered native recipient, clamped generation), followed by one generation per continuation query. Random selection is charged the same K-candidate pool; drawing just one random native action is cheaper. VLM ranking and video decoding have additional costs. Shared hardware prevents isolated wall-clock comparisons.',
             'planned_tasks': planned,

@@ -138,6 +138,14 @@ def summarize(root):
             'artifact_audit': reader.read(Path('cosmos3_capability_v2/integrity_audit.json'), optional=True),
         }
     archive = reader.read(Path('archive_calibration_v1/calibration_results.json'), optional=True)
+    provenance_paths = [
+        'verification/frozen_source_recovery.json', 'verification/dependency_source_audit.json',
+        'verification/simulator_source_audit.json', 'verification/dependency_repositories.json',
+        'campaign_v1/runtime_environment_full.json', 'cosmos3_readiness/model_provenance.json',
+        'cosmos3_readiness/warp_compatibility.json',
+    ]
+    provenance = {name: value for name in provenance_paths
+                  if (value := reader.read(Path(name), optional=True)) is not None}
     return {
         'scope': 'Separate prospective capability studies, exploratory pilot/discovery, and retrospective archive analysis. No pooling across models or study populations.',
         'public_artifacts': 'https://huggingface.co/datasets/nicolesplaining/imagined-future-capability-20261219',
@@ -152,6 +160,12 @@ def summarize(root):
             'Pilot family selection and post-hoc discovery costs require separate fresh validation; incomplete observations are never silently counted as task failures.',
         ],
         'studies': stages,
+        'reproducibility': {
+            'scope': 'Frozen research-source recovery, dependency revisions, exact archived exceptions, and runtime package inventories.',
+            'artifact_paths': list(provenance),
+            'research_source_versions_publicly_recoverable': provenance.get(
+                'verification/frozen_source_recovery.json', {}).get('all_sources_publicly_recoverable'),
+        },
         'retrospective_archive': None if archive is None else {key: value for key, value in archive.items() if key != 'rows'},
         'excluded_readiness_and_superseded_runs': [
             'smoke_v1', 'smoke_v2', 'mediation_smoke_v1', 'mediation_v1',
