@@ -85,3 +85,17 @@ def test_older_smoke_without_recorded_frames_is_retained_and_labeled(tmp_path):
     assert len(report["episodes"]) == 1
     assert report["episodes"][0]["recorded_execution_queries"] == 0
     assert report["episodes"][0]["status"] == "smoke"
+
+
+def test_shared_candidate_futures_remain_linked_outside_episode_shard(tmp_path):
+    source, public = tmp_path / 'source', tmp_path / 'public'
+    folder = complete_episode(source)
+    (folder.parent / 'candidates.npz').write_bytes(b'shared candidate payload')
+    (folder.parent / 'selection.json').write_text('{"choices": {"progress": 2}}')
+    report = build_public_snapshot(source, public)
+    state = report['episodes'][0]['shared_state']
+    assert state == 'campaign/pilot'
+    assert state + '/candidates.npz' in report['shared_state_artifacts'][state]
+    assert (public / state / 'candidates.npz').read_bytes() == b'shared candidate payload'
+    with tarfile.open(public / report['episodes'][0]['archive']) as bundle:
+        assert not any(name.endswith('candidates.npz') for name in bundle.getnames())

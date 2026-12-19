@@ -113,9 +113,11 @@ def test_ranking_diagnostics_distinguish_ties_from_failed_discrimination():
     spec.loader.exec_module(module)
     selection = {'scores': {'progress': [90, 50, 10], 'feasible_progress': [20, 20, 20]},
                  'choices': {'progress': 0, 'feasible': 1}}
-    report = module.ranking_diagnostics(selection, [1, .5, 0])
+    report = module.ranking_diagnostics(selection, [1, .5, 0], [90, 450, 900])
     assert report['scores']['progress']['pairwise_concordance'] == 1
     assert report['scores']['feasible']['pairwise_concordance'] == .5
     assert report['scores']['feasible']['top_tie_count'] == 3
     assert report['scores']['feasible']['best_observed_minus_selected'] == .5
+    assert report['scores']['progress']['completion_pairwise_concordance'] == 1
+    assert report['scores']['feasible']['completion_pairwise_concordance'] == .5
     assert module.ranking_diagnostics(selection, [1, 1, 1])['scores']['progress']['pairwise_concordance'] is None

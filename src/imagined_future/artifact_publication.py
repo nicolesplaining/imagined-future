@@ -61,7 +61,7 @@ def build_public_snapshot(source_root: Path, staging_root: Path, *, forbidden_va
         cache = json.loads(cache_path.read_text()) if cache_path.exists() else {"episodes": {}}
     except json.JSONDecodeError:
         cache = {"episodes": {}}
-    episodes, completed_roots, deferred = [], set(), []
+    episodes, completed_roots, deferred, shared_states = [], set(), [], {}
     for path in sorted(source_root.rglob("summary.json")):
         relative = path.relative_to(source_root)
         if not eligible_file(path, relative):
@@ -132,11 +132,21 @@ def build_public_snapshot(source_root: Path, staging_root: Path, *, forbidden_va
             cache["episodes"][str(episode_relative)] = old
         summary_relative = episode_relative.parent / "summaries" / (folder.name + ".json")
         copy_if_changed(path, staging_root / summary_relative, content=content)
+        shared_state = None
+        if (folder.parent / 'candidates.npz').is_file():
+            shared_state = str(episode_relative.parent)
+            shared_states[shared_state] = [str(episode_relative.parent / name) for name in [
+                'protocol.json', 'selection.json', 'initial_request.json', 'initial_request.npz',
+                'candidates.npz', 'candidate_metadata.json', 'first_chunks.npz',
+                'intervention_metadata.json', 'execution_plan.json', 'repeat_audit.json',
+                'ranker/ranker_input.png', 'ranker/ranker_response.json',
+            ] if (folder.parent / name).is_file()]
         episodes.append({"path": str(episode_relative), "archive": str(archive_relative),
                          "summary": str(summary_relative), "archive_sha256": old["archive_sha256"],
                          "status": summary["status"], "arm": summary["arm"], "task_id": summary["task_id"],
                          "initial_state_index": summary["initial_state_index"], "seed": summary["seed"],
                          "success": summary.get("success"), "files": len(files),
+                         "shared_state": shared_state,
                          "completed_queries": summary.get("queries"),
                          "recorded_execution_queries": len(list(folder.glob("query_*/execution.npz")))})
     for path in sorted(source_root.rglob("*")):
@@ -161,9 +171,9 @@ def build_public_snapshot(source_root: Path, staging_root: Path, *, forbidden_va
         "storage": "Public Hugging Face dataset is the durable artifact store; local directories are scratch or caches.",
         "source_repository": "https://github.com/nicolesplaining/imagined-future",
         "format": "One uncompressed tar shard per finished episode, plus browseable summaries, protocols, analyses, and media.",
-        "archive_layout": "Each shard contains an episode directory with initial state, frozen selections, predicted futures, executed actions and frames.",
+        "archive_layout": "Each shard contains an episode's saved query payloads, selections, execution records and summary. Cosmos 3 candidate futures and intervention metadata are shared across episodes and linked through shared_state_artifacts.",
         "in_progress_rule": "An episode is published only after its terminal summary is written; unfinished episodes are deferred.",
-        "episodes": episodes, "deferred_incomplete_json": deferred,
+        "episodes": episodes, "shared_state_artifacts": shared_states, "deferred_incomplete_json": deferred,
     }
     data = (json.dumps(manifest, indent=2, allow_nan=False) + "\n").encode()
     copy_if_changed(None, staging_root / "publication_manifest.json", content=data)
