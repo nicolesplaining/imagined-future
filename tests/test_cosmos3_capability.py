@@ -78,7 +78,10 @@ def test_smoke_freezes_visual_choices_before_any_candidate_execution(tmp_path, m
                            selection_max_steps=900, capability_smoke=True, capability_deadline_unix=float("inf"))
     study.run_prospective_capability(args=args, get_env=lambda: env, restore=restore, pack=lambda _obs: request,
                                     client=client, branch_state={}, initial_request=request, instruction="task",
-                                    study_id="test", environment_seed=101, restore_audit={}, progress=lambda *_a, **_k: None)
+                                    study_id="test", environment_seed=101,
+                                    restore_audit={'prefix_maximum_state_error': 0, 'state_digests': ['same'] * 3,
+                                                   'image_maximum_absolute_errors': [0, 2, 0]},
+                                    progress=lambda *_a, **_k: None)
     selection = json.loads((tmp_path / "selection.json").read_text())
     summaries = [json.loads(p.read_text()) for p in tmp_path.glob("task*/summary.json")]
     assert selection["choices"]["progress"] == 1
@@ -88,3 +91,31 @@ def test_smoke_freezes_visual_choices_before_any_candidate_execution(tmp_path, m
         assert json.loads(execution.read_text())["started_at_unix"] > selection["frozen_at_unix"]
         with np.load(execution.with_suffix('.npz'), allow_pickle=False) as payload:
             assert payload['frame_steps'].tolist() == [4]
+    from imagined_future.cosmos3_capability_audit import audit_state
+    report = audit_state(tmp_path)
+    assert report['passed'] and report['terminal_episodes'] == 2
+    assert report['warnings']  # Renderer variation is disclosed, not called a state mismatch.
+    execution = next(tmp_path.glob('task*/query_*/execution.json'))
+    record = json.loads(execution.read_text())
+    record['started_at_unix'] = selection['frozen_at_unix'] - 1
+    execution.write_text(json.dumps(record))
+    report = audit_state(tmp_path)
+    assert not report['passed']
+    assert any('not frozen before execution' in item for item in report['issues'])
+
+
+def test_ranking_diagnostics_distinguish_ties_from_failed_discrimination():
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).parents[1] / 'scripts/summarize_cosmos3_capability.py'
+    spec = importlib.util.spec_from_file_location('cosmos3_analysis', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    selection = {'scores': {'progress': [90, 50, 10], 'feasible_progress': [20, 20, 20]},
+                 'choices': {'progress': 0, 'feasible': 1}}
+    report = module.ranking_diagnostics(selection, [1, .5, 0])
+    assert report['scores']['progress']['pairwise_concordance'] == 1
+    assert report['scores']['feasible']['pairwise_concordance'] == .5
+    assert report['scores']['feasible']['top_tie_count'] == 3
+    assert report['scores']['feasible']['best_observed_minus_selected'] == .5
+    assert module.ranking_diagnostics(selection, [1, 1, 1])['scores']['progress']['pairwise_concordance'] is None

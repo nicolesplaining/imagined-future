@@ -12,6 +12,36 @@ import numpy as np
 from imagined_future.statistics import cluster_bootstrap_mean
 
 
+def ranking_diagnostics(selection, candidate_success):
+    """Descriptive within-pool discrimination, never an outcome-based selector."""
+    outcomes = np.asarray(candidate_success, dtype=float)
+    result = {'candidate_success': outcomes.tolist(), 'random_candidate_success': float(outcomes.mean()),
+              'best_observed_candidate_success': float(outcomes.max()),
+              'interpretation': 'Post-hoc candidate ceiling is optimistic with finite continuation seeds; it is not an executable selection policy.',
+              'scores': {}}
+    for name, score_key in [('progress', 'progress'), ('feasible', 'feasible_progress')]:
+        scores = np.asarray(selection['scores'][score_key], dtype=float)
+        if scores.shape != outcomes.shape or not np.isfinite(scores).all():
+            raise ValueError('invalid frozen ranking scores')
+        concordance = []
+        for i in range(len(outcomes)):
+            for j in range(i + 1, len(outcomes)):
+                if outcomes[i] == outcomes[j]:
+                    continue
+                concordance.append(.5 if scores[i] == scores[j] else float(
+                    (scores[i] - scores[j]) * (outcomes[i] - outcomes[j]) > 0))
+        selected = selection['choices'][name]
+        result['scores'][name] = {
+            'values': scores.tolist(), 'score_range': float(np.ptp(scores)),
+            'top_tie_count': int(np.sum(scores == scores.max())),
+            'outcome_discordant_pairs': len(concordance),
+            'pairwise_concordance': float(np.mean(concordance)) if concordance else None,
+            'selected_candidate': selected, 'selected_success': float(outcomes[selected]),
+            'best_observed_minus_selected': float(outcomes.max() - outcomes[selected]),
+        }
+    return result
+
+
 def summarize(root):
     states, errors, excluded_smoke = {}, [], []
     for failure in sorted(root.glob('*/setup_failure.json')):
@@ -49,6 +79,10 @@ def summarize(root):
                 'restricted_completion_steps': float(np.mean([
                     r['policy_steps'] if r['success'] else protocol['max_steps'] for r in selected])),
                 'episodes': len(selected), 'continuation_seeds': seeds}
+        if 'random_candidate' in state['metrics']:
+            outcomes = [np.mean([complete[(f'candidate_{i}', seed)]['success'] for seed in seeds])
+                        for i in range(count)]
+            state['ranking_diagnostics'] = ranking_diagnostics(selection, outcomes)
         comparisons = [('self_clamp', 'native')]
         for name in ['progress', 'feasible']:
             comparisons.extend([(name + '_direct', 'random_candidate'), (name + '_direct', 'action_medoid_direct'),
