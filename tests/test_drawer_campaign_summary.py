@@ -42,3 +42,18 @@ def test_missing_trials_do_not_become_failures_or_support_inference(tmp_path):
     assert report['status']=='running'
     (tmp_path/'campaign_finished.json').write_text('{}')
     assert module.summarize(tmp_path)['status']=='incomplete'
+    # Even a fully observed contrast must not become a fixed-sample test after
+    # a stop decision informed by the observed outcomes.
+    for arm,success in [('native',False),('drawer4_all',True)]:
+        source=tmp_path/'evaluation'/'shard0'/f'task3_init43_seed1_{arm}'/'summary.json'
+        row=json.loads(source.read_text());row['seed']=2
+        target=tmp_path/'evaluation'/'shard0'/f'task3_init43_seed2_{arm}'
+        target.mkdir();(target/'summary.json').write_text(json.dumps(row))
+    (tmp_path/'early_stop.json').write_text(json.dumps({'decision_used_observed_outcomes':True}))
+    stopped=module.summarize(tmp_path)
+    assert stopped['status']=='stopped_early'
+    assert stopped['primary_comparisons'][0]['exact_paired_test'] is None
+    assert stopped['primary_comparisons'][0]['holm_p_value'] is None
+    assert stopped['arms']['native']['conditional_wilson_95ci'] is None
+    assert stopped['matched_complete_cohort']['seeds']==[1,2]
+    assert stopped['matched_complete_cohort']['arms']['drawer4_all']['successes']==2
