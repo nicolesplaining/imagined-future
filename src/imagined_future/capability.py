@@ -26,7 +26,7 @@ class CapabilityArm:
     def __post_init__(self) -> None:
         if self.candidates < 1 or self.noise_scope not in {"all", "future", "action"}:
             raise ValueError("invalid candidate count or noise scope")
-        if self.scorer not in {"random", "value", "vision", "vision_feasible"}:
+        if self.scorer not in {"random", "value", "vision", "vision_feasible", "drawer"}:
             raise ValueError("invalid scorer")
         if self.transfer not in {"none", "all", "wrist", "primary", "self"}:
             raise ValueError("invalid transfer modality")
@@ -51,6 +51,11 @@ ARMS = {
         CapabilityArm("self_primary2", candidates=1, scorer="random", transfer="primary"),
         CapabilityArm("random4", scorer="random"),
         CapabilityArm("random5", candidates=5, scorer="random"),
+        CapabilityArm("drawer4", scorer="drawer"),
+        CapabilityArm("drawer5", candidates=5, scorer="drawer"),
+        CapabilityArm("drawer4_all", scorer="drawer", transfer="all"),
+        CapabilityArm("drawer4_wrist", scorer="drawer", transfer="wrist"),
+        CapabilityArm("random4_all", scorer="random", transfer="all"),
         CapabilityArm("value4"),
         CapabilityArm("value5", candidates=5),
         CapabilityArm("future_search4", noise_scope="future"),

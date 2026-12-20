@@ -32,6 +32,11 @@ def main():
                         help="-1 intervenes at every query; 1 tests a first-chunk intervention.")
     parser.add_argument("--vision-model", default="gpt-4.1-mini-2025-04-14")
     parser.add_argument("--max-vision-requests", type=int, default=2000)
+    parser.add_argument("--drawer-critic", type=Path)
+    parser.add_argument("--drawer-reference", type=Path)
+    parser.add_argument("--drawer-cache", type=Path)
+    parser.add_argument("--drawer-model", default='gpt-5.4-mini-2026-03-17')
+    parser.add_argument("--max-drawer-requests", type=int, default=2600)
     parser.add_argument("--smoke-only", action="store_true")
     args = parser.parse_args()
     if args.max_policy_steps < 1 or args.max_hours <= 0 or args.intervention_queries < -1:
@@ -39,15 +44,24 @@ def main():
     started = time.time()
     deadline = started + args.max_hours * 3600
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    config = vars(args).copy()
+    config = {k:str(v) if isinstance(v, Path) else v for k,v in vars(args).items()}
     config["output_dir"] = str(args.output_dir)
+    config['drawer_critic'] = str(args.drawer_critic) if args.drawer_critic else None
+    config['drawer_critic_sha256'] = hashlib.sha256(args.drawer_critic.read_bytes()).hexdigest() if args.drawer_critic else None
+    if any(ARMS[name].scorer == 'drawer' for name in args.arms) and (
+            not all([args.drawer_critic, args.drawer_reference, args.drawer_cache])
+            or args.suite != 'libero_10' or args.task_ids != [3]):
+        parser.error('drawer scorer requires weights and LIBERO-10 task 3 only')
+    config['drawer_reference_sha256'] = hashlib.sha256(args.drawer_reference.read_bytes()).hexdigest() if args.drawer_reference else None
     config["arm_definitions"] = arm_manifest(args.arms)
     config["scope"] = "exploratory capability campaign; prospective outcome-blind ranking"
     config["success_definition"] = "LIBERO environment.check_success; timeouts are failures"
     config["source_sha256"] = {
         str(p.relative_to(Path(__file__).resolve().parents[1])): hashlib.sha256(p.read_bytes()).hexdigest()
         for p in [Path(__file__).resolve(), *sorted((Path(__file__).resolve().parents[1] / "src/imagined_future").glob("capability*.py")),
-                  Path(__file__).resolve().parents[1] / "src/imagined_future/future_ranker.py"]
+                  Path(__file__).resolve().parents[1] / "src/imagined_future/future_ranker.py",
+                  Path(__file__).resolve().parents[1] / "src/imagined_future/drawer_ranker.py",
+                  Path(__file__).resolve().parents[1] / "src/imagined_future/drawer_visual_critic.py"]
     }
     manifest = args.output_dir / "protocol.json"
     if manifest.exists():
@@ -76,6 +90,12 @@ def main():
         model, _ = get_model(cfg)
     policy = CapabilityPolicy(cfg, model, stats)
     ranker = VisionFutureRanker(model=args.vision_model, max_requests=args.max_vision_requests)
+    from imagined_future.drawer_visual_critic import DrawerHybridCritic, DrawerVisualCritic
+    from imagined_future.drawer_ranker import DrawerGoalRanker
+    drawer_critic = (DrawerHybridCritic(DrawerVisualCritic(args.drawer_critic),
+                    DrawerGoalRanker(cache_dir=args.drawer_cache, max_requests=args.max_drawer_requests,
+                                     reference_path=args.drawer_reference, model=args.drawer_model))
+                     if args.drawer_critic else None)
     suite = benchmark.get_benchmark_dict()[args.suite]()
     dummy = get_libero_dummy_action("cosmos")
     print("CAPABILITY_MODEL_READY", flush=True)
@@ -127,6 +147,7 @@ def main():
                         np.savez_compressed(output / "initial_state.npz", state=initial_state,
                                             warmed_state=np.asarray(environment.get_sim_state()))
                         success, terminated = False, False
+                        observed_history = []
                         while record["policy_steps"] < args.max_policy_steps and not (success or terminated):
                             if time.time() >= deadline:
                                 raise TimeoutError("campaign deadline reached mid-episode")
@@ -134,6 +155,7 @@ def main():
                             query_dir = output / f"query_{query:03d}"
                             query_dir.mkdir()
                             observation = prepare_observation(raw, 256, cfg.flip_images)
+                            observation['history_primary'] = observed_history[-4:]
                             base_seed = derived_seed(task_id, initial_index, seed, query, 101)
                             active_arm = arm if args.intervention_queries == -1 or query < args.intervention_queries else ARMS["native"]
                             candidates = policy.candidates(observation, task.language, base_seed=base_seed,
@@ -145,6 +167,10 @@ def main():
                                 rank_record = ranker.rank(observation, [c["future_image_predictions"] for c in candidates],
                                                           task.language, seed=derived_seed(base_seed, 17), output_dir=query_dir)
                                 scores = rank_record["progress" if active_arm.scorer == "vision" else "feasible_progress"]
+                            elif active_arm.scorer == 'drawer':
+                                rank_record = drawer_critic.rank(observation, [c['future_image_predictions'] for c in candidates],
+                                                                 task.language, seed=derived_seed(base_seed,17), output_dir=query_dir)
+                                scores = rank_record['scores']
                             selected = select_candidate(scores, random_seed=derived_seed(base_seed, 19),
                                                         random=active_arm.scorer == "random")
                             selection = {"query": query, "policy_step": record["policy_steps"], "base_seed": base_seed,
@@ -153,6 +179,7 @@ def main():
                                          "transplant_source_index": 0 if active_arm.transfer == "self" else selected,
                                          "candidate_noise_audits": [c.get("capability_noise_audit") for c in candidates]}
                             selection_hash = freeze_json(query_dir / "selection.json", selection)
+                            observed_history.append(np.asarray(observation['primary_image']).copy())
                             prediction_arrays = {
                                 "candidate_actions": np.stack([np.asarray(c["actions"]) for c in candidates]),
                                 "predicted_primary": np.stack([np.asarray(c["future_image_predictions"]["future_image"]) for c in candidates]),
