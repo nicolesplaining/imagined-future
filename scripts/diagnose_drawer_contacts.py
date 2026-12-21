@@ -30,6 +30,7 @@ def contact_snapshot(env):
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--episodes',type=Path,nargs='+',required=True)
     parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--prefix-actions',type=Path,help='Enrollment NPZ with actions preceding a saved continuation.')
     parser.add_argument('--intervention',choices=['none','remove_bowl','seat_bowl'],default='none')
     parser.add_argument('--intervention-step',type=int,default=224)
     parser.add_argument('--maximum-steps',type=int,default=520);args=parser.parse_args()
@@ -46,6 +47,9 @@ def main():
             with np.load(episode/'initial_state.npz') as d:env.set_init_state(d['state'])
             for _ in range(10):raw,*_=env.step(dummy)
             step=0;maximum_error=0.;intervention=None
+            if args.prefix_actions:
+                with np.load(args.prefix_actions) as prefix:actions=prefix['prefix_actions'].copy()
+                for action in actions:raw,*_=env.step(action.tolist());step+=1
             for query in sorted(episode.glob('query_*')):
                 recorded=json.loads((query/'execution.json').read_text())
                 with np.load(query/'predictions.npz') as d:actions=d['environment_actions'][:recorded['executed_steps']]
